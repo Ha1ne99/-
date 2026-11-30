@@ -10,15 +10,16 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const ACCENT: Color32 = Color32::from_rgb(16, 185, 129);      // Современный изумрудный акцент
-const ACCENT_HOVER: Color32 = Color32::from_rgb(52, 211, 153);
-const BG_APP: Color32 = Color32::from_rgb(11, 13, 16);        // Глубокий графит
-const BG_SIDEBAR: Color32 = Color32::from_rgb(16, 19, 24);    // Боковая панель
-const BG_CARD: Color32 = Color32::from_rgb(22, 26, 33);       // Карточка приложения
-const BG_SURFACE: Color32 = Color32::from_rgb(30, 35, 44);    // Вложенные поверхности / поля
-const BORDER_SUBTLE: Color32 = Color32::from_rgb(42, 49, 61); // Тонкая рамка
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(243, 244, 246);
-const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 163, 175);
+const ACCENT: Color32 = Color32::from_rgb(16, 185, 129);
+const ACCENT_SOFT: Color32 = Color32::from_rgb(16, 185, 129);
+const BG_APP: Color32 = Color32::from_rgb(9, 11, 15);
+const BG_SIDEBAR: Color32 = Color32::from_rgb(14, 17, 23);
+const BG_CARD: Color32 = Color32::from_rgb(20, 24, 32);
+const BG_CARD_HOVER: Color32 = Color32::from_rgb(26, 31, 42);
+const BG_SURFACE: Color32 = Color32::from_rgb(29, 34, 45);
+const BORDER_SUBTLE: Color32 = Color32::from_rgb(39, 46, 60);
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 247, 250);
+const TEXT_SECONDARY: Color32 = Color32::from_rgb(148, 163, 184);
 
 const SETTINGS_FILE: &str = "99squad_settings.json";
 const LAUNCHER_VERSION: &str = "0.6 BETA";
@@ -83,7 +84,9 @@ struct VoiceAppsStore {
     settings: Settings,
     apps: Vec<AppInfo>,
     current_view: View,
+    view_anim_start: f64,
     search_query: String,
+    selected_category: String,
     details_app_idx: Option<usize>,
     status_text: String,
     dialog: Option<(String, String)>,
@@ -100,7 +103,9 @@ impl VoiceAppsStore {
             settings,
             apps: build_apps_data(),
             current_view: View::Home,
+            view_anim_start: 0.0,
             search_query: String::new(),
+            selected_category: "Все".to_string(),
             details_app_idx: None,
             status_text: "Готов к работе".to_string(),
             dialog: None,
@@ -108,6 +113,16 @@ impl VoiceAppsStore {
         };
         store.refresh_installation_status();
         store
+    }
+
+    fn switch_view(&mut self, target: View, now: f64) {
+        if self.current_view != target {
+            self.current_view = target;
+            self.view_anim_start = now;
+            if target == View::Home || target == View::Installed {
+                self.refresh_installation_status();
+            }
+        }
     }
 
     fn save_settings(&self) {
@@ -150,7 +165,7 @@ impl VoiceAppsStore {
             self.dialog = Some((
                 "Ошибка ссылки".to_string(),
                 format!(
-                    "Укажите корректную прямую ссылку на скачивание в поле download_url для «{}».",
+                    "Вставьте прямую ссылку на скачивание в поле download_url для «{}».",
                     app_name
                 ),
             ));
@@ -286,9 +301,9 @@ impl VoiceAppsStore {
         }
     }
 
-    fn render_header(&mut self, ctx: &egui::Context) {
+    fn render_header(&mut self, ctx: &egui::Context, now: f64) {
         egui::TopBottomPanel::top("header")
-            .exact_height(64.0)
+            .exact_height(66.0)
             .frame(
                 egui::Frame::none()
                     .fill(BG_SIDEBAR)
@@ -297,6 +312,18 @@ impl VoiceAppsStore {
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
+                    let pulse = 0.75 + 0.25 * (now * 2.4).sin().abs() as f32;
+                    let dot_color = Color32::from_rgba_unmultiplied(
+                        ACCENT.r(),
+                        ACCENT.g(),
+                        ACCENT.b(),
+                        (pulse * 255.0) as u8,
+                    );
+                    let (dot_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot_rect.center(), 5.0, dot_color);
+
+                    ui.add_space(6.0);
                     ui.label(
                         RichText::new("99SQUAD STUDIO")
                             .size(19.0)
@@ -307,11 +334,11 @@ impl VoiceAppsStore {
                     badge_pill(ui, LAUNCHER_VERSION, ACCENT);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if secondary_button(ui, "YouTube", Vec2::new(96.0, 32.0)).clicked() {
+                        if secondary_button(ui, "YouTube", Vec2::new(98.0, 32.0)).clicked() {
                             let _ = open::that("https://www.youtube.com/@Ha1ne99");
                         }
                         ui.add_space(8.0);
-                        if secondary_button(ui, "Telegram", Vec2::new(102.0, 32.0)).clicked() {
+                        if secondary_button(ui, "Telegram", Vec2::new(104.0, 32.0)).clicked() {
                             let _ = open::that("https://t.me/deveddevedsquad");
                         }
                     });
@@ -319,9 +346,11 @@ impl VoiceAppsStore {
             });
     }
 
-    fn render_sidebar(&mut self, ctx: &egui::Context) {
+    fn render_sidebar(&mut self, ctx: &egui::Context, now: f64) {
+        let installed_count = self.apps.iter().filter(|a| a.installed).count();
+
         egui::SidePanel::left("navigation")
-            .exact_width(224.0)
+            .exact_width(236.0)
             .resizable(false)
             .frame(
                 egui::Frame::none()
@@ -331,7 +360,7 @@ impl VoiceAppsStore {
             )
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new("МЕНЮ")
+                    RichText::new("НАВИГАЦИЯ")
                         .size(11.0)
                         .strong()
                         .color(TEXT_SECONDARY),
@@ -339,36 +368,70 @@ impl VoiceAppsStore {
                 ui.add_space(10.0);
 
                 let nav_items = [
-                    ("Каталог", View::Home),
-                    ("Установленные", View::Installed),
-                    ("Настройки", View::Settings),
+                    ("Каталог", View::Home, None),
+                    ("Установленные", View::Installed, Some(installed_count)),
+                    ("Настройки", View::Settings, None),
                 ];
 
-                for (label, target) in nav_items {
+                for (label, target, count) in nav_items {
                     let is_active = self.current_view == target;
-                    let fill = if is_active { BG_SURFACE } else { Color32::TRANSPARENT };
+                    let active_anim = ctx.animate_bool_with_time(
+                        egui::Id::new(("nav_anim", label)),
+                        is_active,
+                        0.18,
+                    );
+
+                    let fill = if is_active {
+                        BG_SURFACE
+                    } else {
+                        Color32::from_rgba_unmultiplied(29, 34, 45, (active_anim * 120.0) as u8)
+                    };
                     let color = if is_active { ACCENT } else { TEXT_PRIMARY };
 
-                    let btn = egui::Button::new(
-                        RichText::new(label)
-                            .size(14.0)
-                            .strong()
-                            .color(color),
-                    )
-                    .fill(fill)
-                    .stroke(if is_active {
-                        Stroke::new(1.0, BORDER_SUBTLE)
-                    } else {
-                        Stroke::NONE
-                    })
-                    .rounding(Rounding::same(10.0))
-                    .min_size(Vec2::new(ui.available_width(), 40.0));
+                    let frame_resp = egui::Frame::none()
+                        .fill(fill)
+                        .rounding(Rounding::same(10.0))
+                        .stroke(if is_active {
+                            Stroke::new(1.0, ACCENT_SOFT.linear_multiply(0.45))
+                        } else {
+                            Stroke::NONE
+                        })
+                        .inner_margin(egui::Margin::symmetric(12.0, 9.0))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                if active_anim > 0.02 {
+                                    let (bar_rect, _) = ui.allocate_exact_size(
+                                        Vec2::new(4.0, 18.0 * active_anim),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(bar_rect, Rounding::same(2.0), ACCENT);
+                                    ui.add_space(4.0);
+                                }
+                                ui.label(
+                                    RichText::new(label).size(14.0).strong().color(color),
+                                );
+                                if let Some(c) = count {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            badge_pill(ui, &c.to_string(), ACCENT);
+                                        },
+                                    );
+                                }
+                            });
+                        });
 
-                    if ui.add(btn).clicked() {
-                        self.current_view = target;
-                        if target == View::Installed || target == View::Home {
-                            self.refresh_installation_status();
-                        }
+                    let interact = ui.interact(
+                        frame_resp.response.rect,
+                        egui::Id::new(("nav_click", label)),
+                        egui::Sense::click(),
+                    );
+                    if interact.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if interact.clicked() {
+                        self.switch_view(target, now);
                     }
                     ui.add_space(6.0);
                 }
@@ -376,20 +439,20 @@ impl VoiceAppsStore {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     egui::Frame::none()
                         .fill(BG_CARD)
-                        .rounding(Rounding::same(10.0))
+                        .rounding(Rounding::same(12.0))
                         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                        .inner_margin(egui::Margin::same(12.0))
+                        .inner_margin(egui::Margin::same(14.0))
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.label(
-                                RichText::new("Прямая загрузка")
-                                    .size(12.0)
+                                RichText::new("ПРЯМАЯ ЗАГРУЗКА")
+                                    .size(11.0)
                                     .strong()
-                                    .color(TEXT_PRIMARY),
+                                    .color(ACCENT),
                             );
-                            ui.add_space(2.0);
+                            ui.add_space(4.0);
                             ui.label(
-                                RichText::new("Файлы качаются напрямую по ссылке без подтверждений.")
+                                RichText::new("Вставьте прямую ссылку из GitHub в download_url — скачивание пойдёт без подтверждений.")
                                     .size(11.5)
                                     .color(TEXT_SECONDARY),
                             );
@@ -411,7 +474,7 @@ impl VoiceAppsStore {
         };
 
         egui::TopBottomPanel::bottom("status_bar")
-            .exact_height(36.0)
+            .exact_height(38.0)
             .frame(
                 egui::Frame::none()
                     .fill(BG_SIDEBAR)
@@ -426,7 +489,7 @@ impl VoiceAppsStore {
                         ui.add_space(14.0);
                         ui.add(
                             egui::ProgressBar::new(progress)
-                                .desired_width(220.0)
+                                .desired_width(240.0)
                                 .show_percentage()
                                 .fill(ACCENT),
                         );
@@ -443,8 +506,10 @@ impl VoiceAppsStore {
             });
     }
 
-    fn render_home(&mut self, ui: &mut egui::Ui) -> Option<UiAction> {
+    fn render_home(&mut self, ui: &mut egui::Ui, anim_t: f32) -> Option<UiAction> {
         let mut action = None;
+        let y_slide = (1.0 - anim_t) * 14.0;
+        ui.add_space(y_slide);
 
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -456,45 +521,90 @@ impl VoiceAppsStore {
                 );
                 ui.add_space(3.0);
                 ui.label(
-                    RichText::new("Голосовые ассистенты и инструменты автоматизации от 99SQUAD STUDIO")
+                    RichText::new("Голосовые ассистенты и инструменты автоматизации")
                         .size(14.0)
                         .color(TEXT_SECONDARY),
                 );
             });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                badge_pill(ui, "4 ПРИЛОЖЕНИЯ", TEXT_SECONDARY);
+                badge_pill(ui, &format!("{} ПРОГРАММ", self.apps.len()), ACCENT);
             });
         });
 
-        ui.add_space(18.0);
+        ui.add_space(16.0);
 
+        // Поиск + фильтры категорий
         egui::Frame::none()
             .fill(BG_CARD)
             .rounding(Rounding::same(12.0))
             .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+            .inner_margin(egui::Margin::symmetric(14.0, 12.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Поиск:")
+                        RichText::new("Поиск")
                             .size(13.0)
                             .strong()
                             .color(TEXT_SECONDARY),
                     );
+                    ui.add_space(6.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.search_query)
-                            .hint_text("Введите название, категорию или описание...")
-                            .desired_width(ui.available_width() - 90.0)
+                            .hint_text("Название, описание или категория...")
+                            .desired_width(ui.available_width() - 95.0)
                             .frame(false),
                     );
-                    if !self.search_query.is_empty() && ui.small_button("Очистить").clicked() {
+                    if !self.search_query.is_empty() && ui.small_button("Сброс").clicked() {
                         self.search_query.clear();
+                    }
+                });
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                let categories = [
+                    "Все",
+                    "Автоматизация",
+                    "Голосовой ввод",
+                    "Голосовые помощники",
+                ];
+
+                ui.horizontal_wrapped(|ui| {
+                    for cat in categories {
+                        let active = self.selected_category == cat;
+                        let btn = egui::Button::new(
+                            RichText::new(cat)
+                                .size(12.5)
+                                .strong()
+                                .color(if active {
+                                    Color32::from_rgb(10, 15, 13)
+                                } else {
+                                    TEXT_SECONDARY
+                                }),
+                        )
+                        .fill(if active { ACCENT } else { BG_SURFACE })
+                        .stroke(if active {
+                            Stroke::NONE
+                        } else {
+                            Stroke::new(1.0, BORDER_SUBTLE)
+                        })
+                        .rounding(Rounding::same(99.0))
+                        .min_size(Vec2::new(0.0, 28.0));
+
+                        let resp = ui.add(btn);
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if resp.clicked() {
+                            self.selected_category = cat.to_string();
+                        }
                     }
                 });
             });
 
-        ui.add_space(18.0);
+        ui.add_space(16.0);
 
         let query = self.search_query.trim().to_lowercase();
         let filtered_indices: Vec<usize> = self
@@ -502,26 +612,29 @@ impl VoiceAppsStore {
             .iter()
             .enumerate()
             .filter(|(_, app)| {
-                query.is_empty()
+                let cat_ok =
+                    self.selected_category == "Все" || app.category == self.selected_category;
+                let search_ok = query.is_empty()
                     || app.name.to_lowercase().contains(&query)
                     || app.description.to_lowercase().contains(&query)
-                    || app.category.to_lowercase().contains(&query)
+                    || app.category.to_lowercase().contains(&query);
+                cat_ok && search_ok
             })
             .map(|(i, _)| i)
             .collect();
 
         if filtered_indices.is_empty() {
-            ui.add_space(80.0);
+            ui.add_space(70.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new("По вашему запросу ничего не найдено")
+                    RichText::new("Приложения не найдены")
                         .size(16.0)
                         .strong()
                         .color(TEXT_PRIMARY),
                 );
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Попробуйте изменить ключевые слова")
+                    RichText::new("Измените фильтр категории или поисковый запрос")
                         .size(13.0)
                         .color(TEXT_SECONDARY),
                 );
@@ -533,12 +646,16 @@ impl VoiceAppsStore {
             for pair in filtered_indices.chunks(2) {
                 ui.columns(2, |cols| {
                     if let Some(&idx0) = pair.first() {
-                        if let Some(a) = render_app_card(&mut cols[0], idx0, &self.apps[idx0]) {
+                        if let Some(a) =
+                            render_app_card(&mut cols[0], idx0, &self.apps[idx0], anim_t)
+                        {
                             action = Some(a);
                         }
                     }
                     if let Some(&idx1) = pair.get(1) {
-                        if let Some(a) = render_app_card(&mut cols[1], idx1, &self.apps[idx1]) {
+                        if let Some(a) =
+                            render_app_card(&mut cols[1], idx1, &self.apps[idx1], anim_t)
+                        {
                             action = Some(a);
                         }
                     }
@@ -550,21 +667,34 @@ impl VoiceAppsStore {
         action
     }
 
-    fn render_installed(&mut self, ui: &mut egui::Ui) -> Option<UiAction> {
+    fn render_installed(&mut self, ui: &mut egui::Ui, anim_t: f32) -> Option<UiAction> {
         let mut action = None;
+        ui.add_space((1.0 - anim_t) * 14.0);
 
-        ui.label(
-            RichText::new("Установленные приложения")
-                .size(24.0)
-                .strong()
-                .color(TEXT_PRIMARY),
-        );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(format!("Папка установки: {}", self.settings.download_path))
-                .size(13.0)
-                .color(TEXT_SECONDARY),
-        );
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Установленные приложения")
+                        .size(24.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(3.0);
+                ui.label(
+                    RichText::new(format!("Папка: {}", self.settings.download_path))
+                        .size(13.0)
+                        .color(TEXT_SECONDARY),
+                );
+            });
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if secondary_button(ui, "Открыть папку", Vec2::new(136.0, 34.0)).clicked() {
+                    let _ = fs::create_dir_all(&self.settings.download_path);
+                    let _ = open::that(&self.settings.download_path);
+                }
+            });
+        });
+
         ui.add_space(18.0);
 
         let installed_indices: Vec<usize> = self
@@ -652,7 +782,9 @@ impl VoiceAppsStore {
         action
     }
 
-    fn render_settings(&mut self, ui: &mut egui::Ui) {
+    fn render_settings(&mut self, ui: &mut egui::Ui, anim_t: f32) {
+        ui.add_space((1.0 - anim_t) * 14.0);
+
         ui.label(
             RichText::new("Настройки")
                 .size(24.0)
@@ -913,10 +1045,20 @@ impl VoiceAppsStore {
 
 impl eframe::App for VoiceAppsStore {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = ctx.input(|i| i.time);
+        if self.view_anim_start == 0.0 {
+            self.view_anim_start = now;
+        }
+        let anim_t = ((now - self.view_anim_start) / 0.24).clamp(0.0, 1.0) as f32;
+        let eased_t = 1.0 - (1.0 - anim_t).powi(3);
+        if anim_t < 1.0 {
+            ctx.request_repaint();
+        }
+
         self.sync_download_events();
 
-        self.render_header(ctx);
-        self.render_sidebar(ctx);
+        self.render_header(ctx, now);
+        self.render_sidebar(ctx, now);
         self.render_status_bar(ctx);
 
         let mut pending_action = None;
@@ -928,9 +1070,9 @@ impl eframe::App for VoiceAppsStore {
                     .inner_margin(egui::Margin::same(24.0)),
             )
             .show(ctx, |ui| match self.current_view {
-                View::Home => pending_action = self.render_home(ui),
-                View::Installed => pending_action = self.render_installed(ui),
-                View::Settings => self.render_settings(ui),
+                View::Home => pending_action = self.render_home(ui, eased_t),
+                View::Installed => pending_action = self.render_installed(ui, eased_t),
+                View::Settings => self.render_settings(ui, eased_t),
             });
 
         if let Some(modal_action) = self.render_details_window(ctx) {
@@ -949,74 +1091,104 @@ impl eframe::App for VoiceAppsStore {
     }
 }
 
-fn render_app_card(ui: &mut egui::Ui, idx: usize, app: &AppInfo) -> Option<UiAction> {
+fn render_app_card(
+    ui: &mut egui::Ui,
+    idx: usize,
+    app: &AppInfo,
+    anim_t: f32,
+) -> Option<UiAction> {
     let mut action = None;
+    let card_id = egui::Id::new(("app_card", idx));
+    let hover_t = ui.ctx().animate_bool_with_time(card_id, false, 0.16);
 
-    egui::Frame::none()
-        .fill(BG_CARD)
-        .rounding(Rounding::same(12.0))
+    let bg = if hover_t > 0.5 {
+        BG_CARD_HOVER
+    } else {
+        BG_CARD
+    };
+
+    let mut frame = egui::Frame::none()
+        .fill(bg)
+        .rounding(Rounding::same(14.0))
         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-        .inner_margin(egui::Margin::same(18.0))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
+        .inner_margin(egui::Margin::same(18.0));
 
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(app.name)
-                        .size(17.0)
-                        .strong()
-                        .color(TEXT_PRIMARY),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    badge_pill(ui, &format!("★ {:.1}", app.rating), ACCENT);
-                });
-            });
+    // Лёгкий сдвиг карточки при появлении вкладки
+    ui.add_space((1.0 - anim_t) * 6.0);
 
-            ui.add_space(4.0);
+    let resp = frame.show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+
+        ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!(
-                    "{}  •  v{}  •  {}",
-                    app.category, app.version, app.size
-                ))
-                .size(12.0)
-                .color(TEXT_SECONDARY),
+                RichText::new(app.name)
+                    .size(17.5)
+                    .strong()
+                    .color(TEXT_PRIMARY),
             );
-
-            ui.add_space(12.0);
-
-            let short_desc = app.description.split("\n\n").next().unwrap_or(app.description);
-            egui::Frame::none()
-                .fill(BG_SURFACE)
-                .rounding(Rounding::same(8.0))
-                .inner_margin(egui::Margin::same(12.0))
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.set_min_height(64.0);
-                    ui.label(RichText::new(short_desc).size(12.5).color(TEXT_PRIMARY));
-                });
-
-            ui.add_space(14.0);
-
-            ui.horizontal(|ui| {
-                if app.installed {
-                    if primary_button(ui, "Запустить", Vec2::new(112.0, 34.0)).clicked() {
-                        action = Some(UiAction::Run(idx));
-                    }
-                    ui.add_space(8.0);
-                    if secondary_button(ui, "Удалить", Vec2::new(96.0, 34.0)).clicked() {
-                        action = Some(UiAction::Uninstall(idx));
-                    }
-                } else if primary_button(ui, "Скачать", Vec2::new(116.0, 34.0)).clicked() {
-                    action = Some(UiAction::Install(idx));
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if secondary_button(ui, "Подробнее", Vec2::new(108.0, 34.0)).clicked() {
-                        action = Some(UiAction::OpenDetails(idx));
-                    }
-                });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                badge_pill(ui, &format!("★ {:.1}", app.rating), ACCENT);
             });
         });
+
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{}  •  v{}  •  {}", app.category, app.version, app.size))
+                    .size(12.0)
+                    .color(TEXT_SECONDARY),
+            );
+            if app.installed {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    badge_pill(ui, "УСТАНОВЛЕНО", ACCENT);
+                });
+            }
+        });
+
+        ui.add_space(12.0);
+
+        let short_desc = app.description.split("\n\n").next().unwrap_or(app.description);
+        egui::Frame::none()
+            .fill(BG_SURFACE)
+            .rounding(Rounding::same(10.0))
+            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+            .inner_margin(egui::Margin::same(12.0))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(64.0);
+                ui.label(RichText::new(short_desc).size(12.5).color(TEXT_PRIMARY));
+            });
+
+        ui.add_space(14.0);
+
+        ui.horizontal(|ui| {
+            if app.installed {
+                if primary_button(ui, "Запустить", Vec2::new(112.0, 34.0)).clicked() {
+                    action = Some(UiAction::Run(idx));
+                }
+                ui.add_space(8.0);
+                if secondary_button(ui, "Удалить", Vec2::new(96.0, 34.0)).clicked() {
+                    action = Some(UiAction::Uninstall(idx));
+                }
+            } else if primary_button(ui, "Скачать", Vec2::new(116.0, 34.0)).clicked() {
+                action = Some(UiAction::Install(idx));
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if secondary_button(ui, "Подробнее", Vec2::new(108.0, 34.0)).clicked() {
+                    action = Some(UiAction::OpenDetails(idx));
+                }
+            });
+        });
+    });
+
+    let is_hovered = ui.rect_contains_pointer(resp.response.rect);
+    let _ = ui.ctx().animate_bool_with_time(card_id, is_hovered, 0.16);
+    if is_hovered {
+        resp.response
+            .clone()
+            .on_hover_cursor(egui::CursorIcon::Default);
+    }
 
     action
 }
@@ -1040,7 +1212,7 @@ fn primary_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Respon
             .color(Color32::from_rgb(10, 15, 13)),
     )
     .fill(ACCENT)
-    .rounding(Rounding::same(8.0))
+    .rounding(Rounding::same(9.0))
     .min_size(min_size);
 
     let resp = ui.add(btn);
@@ -1054,7 +1226,7 @@ fn secondary_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Resp
     let btn = egui::Button::new(RichText::new(text).size(13.0).color(TEXT_PRIMARY))
         .fill(BG_SURFACE)
         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-        .rounding(Rounding::same(8.0))
+        .rounding(Rounding::same(9.0))
         .min_size(min_size);
 
     let resp = ui.add(btn);
@@ -1168,11 +1340,11 @@ fn configure_visuals(ctx: &egui::Context) {
     visuals.window_fill = BG_CARD;
     visuals.extreme_bg_color = BG_SURFACE;
     visuals.widgets.inactive.bg_fill = BG_SURFACE;
-    visuals.widgets.inactive.rounding = Rounding::same(8.0);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(42, 49, 61);
-    visuals.widgets.hovered.rounding = Rounding::same(8.0);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(52, 60, 75);
-    visuals.widgets.active.rounding = Rounding::same(8.0);
+    visuals.widgets.inactive.rounding = Rounding::same(9.0);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(38, 45, 58);
+    visuals.widgets.hovered.rounding = Rounding::same(9.0);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(48, 56, 72);
+    visuals.widgets.active.rounding = Rounding::same(9.0);
     visuals.selection.bg_fill = ACCENT;
     visuals.selection.stroke = Stroke::new(1.0, Color32::BLACK);
     ctx.set_visuals(visuals);
