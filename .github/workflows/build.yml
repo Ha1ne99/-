@@ -1,0 +1,26 @@
+name: Build 99SQ Launcher
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Скачать код
+        uses: actions/checkout@v4
+
+      - name: Собрать EXE
+        run: cargo build --release
+
+      - name: Переименовать EXE
+        shell: pwsh
+        run: Copy-Item target\release\squad_launcher.exe 99SQLauncher.exe
+
+      - name: Загрузить готовый EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: 99SQLauncher-Windows
+          path: 99SQLauncher.exe
