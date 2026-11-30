@@ -10,13 +10,15 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const PRIMARY: Color32 = Color32::from_rgb(0, 255, 136);      // #00ff88
-const BG_DARK: Color32 = Color32::from_rgb(15, 15, 15);       // #0f0f0f
-const BG_MEDIUM: Color32 = Color32::from_rgb(26, 26, 26);     // #1a1a1a
-const BG_LIGHT: Color32 = Color32::from_rgb(42, 42, 42);      // #2a2a2a
-const CARD_COLOR: Color32 = Color32::from_rgb(30, 30, 30);    // #1e1e1e
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(255, 255, 255);
-const TEXT_SECONDARY: Color32 = Color32::from_rgb(176, 176, 176);
+const ACCENT: Color32 = Color32::from_rgb(16, 185, 129);      // Современный изумрудный акцент
+const ACCENT_HOVER: Color32 = Color32::from_rgb(52, 211, 153);
+const BG_APP: Color32 = Color32::from_rgb(11, 13, 16);        // Глубокий графит
+const BG_SIDEBAR: Color32 = Color32::from_rgb(16, 19, 24);    // Боковая панель
+const BG_CARD: Color32 = Color32::from_rgb(22, 26, 33);       // Карточка приложения
+const BG_SURFACE: Color32 = Color32::from_rgb(30, 35, 44);    // Вложенные поверхности / поля
+const BORDER_SUBTLE: Color32 = Color32::from_rgb(42, 49, 61); // Тонкая рамка
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(243, 244, 246);
+const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 163, 175);
 
 const SETTINGS_FILE: &str = "99squad_settings.json";
 const LAUNCHER_VERSION: &str = "0.6 BETA";
@@ -50,8 +52,7 @@ struct AppInfo {
     features: &'static [&'static str],
     requirements: &'static [&'static str],
     file_name: &'static str,
-    gdrive_url: &'static str,
-    gdrive_id: &'static str,
+    download_url: &'static str,
     installed: bool,
 }
 
@@ -131,7 +132,7 @@ impl VoiceAppsStore {
             let state = self.download_state.lock().unwrap();
             if state.in_progress {
                 self.dialog = Some((
-                    "Загрузка уже идет".to_string(),
+                    "Загрузка уже идёт".to_string(),
                     format!("Дождитесь завершения установки «{}».", state.app_name),
                 ));
                 return;
@@ -140,9 +141,21 @@ impl VoiceAppsStore {
 
         let app = &self.apps[idx];
         let app_name = app.name.to_string();
-        let gdrive_id = app.gdrive_id.to_string();
+        let url = app.download_url.trim().to_string();
         let download_dir = PathBuf::from(&self.settings.download_path);
         let final_path = download_dir.join(app.file_name);
+
+        if url.is_empty() || (!url.starts_with("https://") && !url.starts_with("http://")) {
+            self.status_text = "Не задана прямая ссылка".to_string();
+            self.dialog = Some((
+                "Ошибка ссылки".to_string(),
+                format!(
+                    "Укажите корректную прямую ссылку на скачивание в поле download_url для «{}».",
+                    app_name
+                ),
+            ));
+            return;
+        }
 
         if let Err(err) = fs::create_dir_all(&download_dir) {
             self.status_text = "Ошибка создания папки".to_string();
@@ -172,8 +185,8 @@ impl VoiceAppsStore {
         let repaint_ctx = ctx.clone();
 
         thread::spawn(move || {
-            let result = download_from_gdrive(
-                &gdrive_id,
+            let result = download_direct_url(
+                &url,
                 &final_path,
                 &app_name,
                 &shared_state,
@@ -185,7 +198,7 @@ impl VoiceAppsStore {
             match result {
                 Ok(()) => {
                     state.progress = 1.0;
-                    state.status = format!("{} успешно установлен!", app_name);
+                    state.status = format!("{} успешно установлен", app_name);
                     state.completed_dialog = Some((
                         "Установка завершена".to_string(),
                         format!("{} успешно установлен!", app_name),
@@ -193,10 +206,10 @@ impl VoiceAppsStore {
                 }
                 Err(err) => {
                     state.progress = 0.0;
-                    state.status = "Ошибка установки".to_string();
+                    state.status = "Ошибка загрузки".to_string();
                     state.completed_dialog = Some((
-                        "Ошибка установки".to_string(),
-                        format!("Не удалось установить {}:\n{}", app_name, err),
+                        "Ошибка загрузки".to_string(),
+                        format!("Не удалось скачать {}:\n{}", app_name, err),
                     ));
                 }
             }
@@ -248,10 +261,10 @@ impl VoiceAppsStore {
         match fs::remove_file(&file_path) {
             Ok(_) => {
                 self.apps[idx].installed = false;
-                self.status_text = format!("{} удален", app_name);
+                self.status_text = format!("{} удалён", app_name);
                 self.dialog = Some((
                     "Удаление завершено".to_string(),
-                    format!("{} успешно удален!", app_name),
+                    format!("{} успешно удалён!", app_name),
                 ));
             }
             Err(err) => {
@@ -275,33 +288,30 @@ impl VoiceAppsStore {
 
     fn render_header(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("header")
-            .exact_height(68.0)
+            .exact_height(64.0)
             .frame(
                 egui::Frame::none()
-                    .fill(BG_MEDIUM)
-                    .inner_margin(egui::Margin::symmetric(24.0, 14.0)),
+                    .fill(BG_SIDEBAR)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .inner_margin(egui::Margin::symmetric(24.0, 12.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(
-                        RichText::new("🎙 99SQUAD STUDIO")
-                            .size(20.0)
+                        RichText::new("99SQUAD STUDIO")
+                            .size(19.0)
                             .strong()
-                            .color(PRIMARY),
+                            .color(TEXT_PRIMARY),
                     );
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(format!("v{}", LAUNCHER_VERSION))
-                            .size(12.0)
-                            .color(TEXT_SECONDARY),
-                    );
+                    ui.add_space(8.0);
+                    badge_pill(ui, LAUNCHER_VERSION, ACCENT);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if primary_button(ui, "📺 YouTube", Vec2::new(110.0, 32.0)).clicked() {
+                        if secondary_button(ui, "YouTube", Vec2::new(96.0, 32.0)).clicked() {
                             let _ = open::that("https://www.youtube.com/@Ha1ne99");
                         }
                         ui.add_space(8.0);
-                        if primary_button(ui, "📢 Telegram", Vec2::new(115.0, 32.0)).clicked() {
+                        if secondary_button(ui, "Telegram", Vec2::new(102.0, 32.0)).clicked() {
                             let _ = open::that("https://t.me/deveddevedsquad");
                         }
                     });
@@ -311,37 +321,48 @@ impl VoiceAppsStore {
 
     fn render_sidebar(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("navigation")
-            .exact_width(220.0)
+            .exact_width(224.0)
             .resizable(false)
             .frame(
                 egui::Frame::none()
-                    .fill(BG_MEDIUM)
-                    .inner_margin(egui::Margin::symmetric(16.0, 20.0)),
+                    .fill(BG_SIDEBAR)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .inner_margin(egui::Margin::symmetric(14.0, 20.0)),
             )
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new("Навигация")
-                        .size(16.0)
+                    RichText::new("МЕНЮ")
+                        .size(11.0)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(TEXT_SECONDARY),
                 );
-                ui.add_space(16.0);
+                ui.add_space(10.0);
 
                 let nav_items = [
-                    ("🏠  Главная", View::Home),
-                    ("📥  Установленные", View::Installed),
-                    ("⚙  Настройки", View::Settings),
+                    ("Каталог", View::Home),
+                    ("Установленные", View::Installed),
+                    ("Настройки", View::Settings),
                 ];
 
                 for (label, target) in nav_items {
                     let is_active = self.current_view == target;
-                    let bg = if is_active { BG_LIGHT } else { BG_MEDIUM };
-                    let text_color = if is_active { PRIMARY } else { TEXT_PRIMARY };
+                    let fill = if is_active { BG_SURFACE } else { Color32::TRANSPARENT };
+                    let color = if is_active { ACCENT } else { TEXT_PRIMARY };
 
-                    let btn = egui::Button::new(RichText::new(label).size(14.0).color(text_color))
-                        .fill(bg)
-                        .rounding(Rounding::same(6.0))
-                        .min_size(Vec2::new(ui.available_width(), 38.0));
+                    let btn = egui::Button::new(
+                        RichText::new(label)
+                            .size(14.0)
+                            .strong()
+                            .color(color),
+                    )
+                    .fill(fill)
+                    .stroke(if is_active {
+                        Stroke::new(1.0, BORDER_SUBTLE)
+                    } else {
+                        Stroke::NONE
+                    })
+                    .rounding(Rounding::same(10.0))
+                    .min_size(Vec2::new(ui.available_width(), 40.0));
 
                     if ui.add(btn).clicked() {
                         self.current_view = target;
@@ -351,6 +372,29 @@ impl VoiceAppsStore {
                     }
                     ui.add_space(6.0);
                 }
+
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    egui::Frame::none()
+                        .fill(BG_CARD)
+                        .rounding(Rounding::same(10.0))
+                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                        .inner_margin(egui::Margin::same(12.0))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.label(
+                                RichText::new("Прямая загрузка")
+                                    .size(12.0)
+                                    .strong()
+                                    .color(TEXT_PRIMARY),
+                            );
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new("Файлы качаются напрямую по ссылке без подтверждений.")
+                                    .size(11.5)
+                                    .color(TEXT_SECONDARY),
+                            );
+                        });
+                });
             });
     }
 
@@ -370,7 +414,8 @@ impl VoiceAppsStore {
             .exact_height(36.0)
             .frame(
                 egui::Frame::none()
-                    .fill(BG_MEDIUM)
+                    .fill(BG_SIDEBAR)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
                     .inner_margin(egui::Margin::symmetric(20.0, 6.0)),
             )
             .show(ctx, |ui| {
@@ -378,23 +423,20 @@ impl VoiceAppsStore {
                     ui.label(RichText::new(left_text).size(12.0).color(TEXT_SECONDARY));
 
                     if in_progress {
-                        ui.add_space(16.0);
+                        ui.add_space(14.0);
                         ui.add(
                             egui::ProgressBar::new(progress)
                                 .desired_width(220.0)
                                 .show_percentage()
-                                .fill(PRIMARY),
+                                .fill(ACCENT),
                         );
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!(
-                                "99SQUAD STUDIO Launcher {}",
-                                LAUNCHER_VERSION
-                            ))
-                            .size(12.0)
-                            .color(TEXT_SECONDARY),
+                            RichText::new(format!("99SQUAD STUDIO  •  {}", LAUNCHER_VERSION))
+                                .size(12.0)
+                                .color(TEXT_SECONDARY),
                         );
                     });
                 });
@@ -404,44 +446,53 @@ impl VoiceAppsStore {
     fn render_home(&mut self, ui: &mut egui::Ui) -> Option<UiAction> {
         let mut action = None;
 
-        ui.label(
-            RichText::new("99SQUAD STUDIO")
-                .size(28.0)
-                .strong()
-                .color(TEXT_PRIMARY),
-        );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("Продвинутые голосовые приложения с современными технологиями")
-                .size(15.0)
-                .color(TEXT_SECONDARY),
-        );
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(format!(
-                "🚀 Лаунчер версии {}  |  🎯 4 премиальных приложения  |  📥 200K+ загрузок",
-                LAUNCHER_VERSION
-            ))
-            .size(13.0)
-            .strong()
-            .color(PRIMARY),
-        );
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Каталог приложений")
+                        .size(26.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(3.0);
+                ui.label(
+                    RichText::new("Голосовые ассистенты и инструменты автоматизации от 99SQUAD STUDIO")
+                        .size(14.0)
+                        .color(TEXT_SECONDARY),
+                );
+            });
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                badge_pill(ui, "4 ПРИЛОЖЕНИЯ", TEXT_SECONDARY);
+            });
+        });
 
         ui.add_space(18.0);
 
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("🔍 Поиск приложений:")
-                    .size(14.0)
-                    .color(TEXT_PRIMARY),
-            );
-            ui.add_space(8.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search_query)
-                    .hint_text("Название, описание или категория...")
-                    .desired_width(360.0),
-            );
-        });
+        egui::Frame::none()
+            .fill(BG_CARD)
+            .rounding(Rounding::same(12.0))
+            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Поиск:")
+                            .size(13.0)
+                            .strong()
+                            .color(TEXT_SECONDARY),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.search_query)
+                            .hint_text("Введите название, категорию или описание...")
+                            .desired_width(ui.available_width() - 90.0)
+                            .frame(false),
+                    );
+                    if !self.search_query.is_empty() && ui.small_button("Очистить").clicked() {
+                        self.search_query.clear();
+                    }
+                });
+            });
 
         ui.add_space(18.0);
 
@@ -463,11 +514,16 @@ impl VoiceAppsStore {
             ui.add_space(80.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new(
-                        "😔 Приложения не найдены\n\nПопробуйте изменить поисковый запрос",
-                    )
-                    .size(16.0)
-                    .color(TEXT_SECONDARY),
+                    RichText::new("По вашему запросу ничего не найдено")
+                        .size(16.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Попробуйте изменить ключевые слова")
+                        .size(13.0)
+                        .color(TEXT_SECONDARY),
                 );
             });
             return None;
@@ -498,10 +554,16 @@ impl VoiceAppsStore {
         let mut action = None;
 
         ui.label(
-            RichText::new("📥 Установленные приложения")
+            RichText::new("Установленные приложения")
                 .size(24.0)
                 .strong()
                 .color(TEXT_PRIMARY),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!("Папка установки: {}", self.settings.download_path))
+                .size(13.0)
+                .color(TEXT_SECONDARY),
         );
         ui.add_space(18.0);
 
@@ -517,11 +579,16 @@ impl VoiceAppsStore {
             ui.add_space(80.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new(
-                        "📭 Установленные приложения отсутствуют\n\nПерейдите на вкладку «Главная», чтобы установить приложения",
-                    )
-                    .size(16.0)
-                    .color(TEXT_SECONDARY),
+                    RichText::new("Установленных приложений пока нет")
+                        .size(16.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Перейдите в «Каталог», чтобы скачать нужную программу")
+                        .size(13.0)
+                        .color(TEXT_SECONDARY),
                 );
             });
             return None;
@@ -531,10 +598,10 @@ impl VoiceAppsStore {
             for idx in installed_indices {
                 let app = &self.apps[idx];
                 egui::Frame::none()
-                    .fill(CARD_COLOR)
-                    .rounding(Rounding::same(10.0))
+                    .fill(BG_CARD)
+                    .rounding(Rounding::same(12.0))
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
                     .inner_margin(egui::Margin::same(18.0))
-                    .stroke(Stroke::new(1.0, BG_LIGHT))
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
 
@@ -548,11 +615,7 @@ impl VoiceAppsStore {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.label(
-                                        RichText::new(format!("v{}", app.version))
-                                            .size(12.0)
-                                            .color(TEXT_SECONDARY),
-                                    );
+                                    badge_pill(ui, &format!("v{}", app.version), ACCENT);
                                 },
                             );
                         });
@@ -560,28 +623,24 @@ impl VoiceAppsStore {
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new(format!(
-                                "📦 {}  •  👤 {}  •  🏷 {}",
+                                "{}  •  {}  •  {}",
                                 app.size, app.developer, app.category
                             ))
-                            .size(12.0)
+                            .size(12.5)
                             .color(TEXT_SECONDARY),
                         );
 
-                        ui.add_space(12.0);
+                        ui.add_space(14.0);
                         ui.horizontal(|ui| {
-                            if primary_button(ui, "▶ Запустить", Vec2::new(120.0, 32.0)).clicked()
-                            {
+                            if primary_button(ui, "Запустить", Vec2::new(116.0, 34.0)).clicked() {
                                 action = Some(UiAction::Run(idx));
                             }
                             ui.add_space(8.0);
-                            if secondary_button(ui, "🗑 Удалить", Vec2::new(110.0, 32.0)).clicked()
-                            {
+                            if secondary_button(ui, "Удалить", Vec2::new(100.0, 34.0)).clicked() {
                                 action = Some(UiAction::Uninstall(idx));
                             }
                             ui.add_space(8.0);
-                            if secondary_button(ui, "📖 Подробнее", Vec2::new(120.0, 32.0))
-                                .clicked()
-                            {
+                            if secondary_button(ui, "Подробнее", Vec2::new(112.0, 34.0)).clicked() {
                                 action = Some(UiAction::OpenDetails(idx));
                             }
                         });
@@ -595,70 +654,78 @@ impl VoiceAppsStore {
 
     fn render_settings(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            RichText::new("⚙ Настройки")
+            RichText::new("Настройки")
                 .size(24.0)
                 .strong()
                 .color(TEXT_PRIMARY),
         );
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         ui.label(
             RichText::new(format!("Версия лаунчера: {}", LAUNCHER_VERSION))
                 .size(13.0)
                 .color(TEXT_SECONDARY),
         );
-
-        ui.add_space(22.0);
-
-        ui.label(
-            RichText::new("Папка для установки приложений:")
-                .size(14.0)
-                .color(TEXT_PRIMARY),
-        );
-        ui.add_space(6.0);
-
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.settings.download_path)
-                    .desired_width(480.0),
-            );
-            ui.add_space(8.0);
-            if primary_button(ui, "Обзор", Vec2::new(90.0, 30.0)).clicked() {
-                let mut dialog = rfd::FileDialog::new();
-                if Path::new(&self.settings.download_path).exists() {
-                    dialog = dialog.set_directory(&self.settings.download_path);
-                }
-                if let Some(folder) = dialog.pick_folder() {
-                    self.settings.download_path = folder.to_string_lossy().to_string();
-                    self.refresh_installation_status();
-                }
-            }
-        });
-
-        ui.add_space(16.0);
-
-        if ui
-            .checkbox(
-                &mut self.settings.auto_update,
-                RichText::new("Автоматически проверять обновления")
-                    .size(14.0)
-                    .color(TEXT_PRIMARY),
-            )
-            .changed()
-        {
-            self.save_settings();
-        }
-
         ui.add_space(20.0);
 
-        if primary_button(ui, "💾 Сохранить настройки", Vec2::new(200.0, 38.0)).clicked() {
-            self.save_settings();
-            self.refresh_installation_status();
-            self.status_text = "Настройки сохранены".to_string();
-            self.dialog = Some((
-                "Настройки".to_string(),
-                "Настройки успешно сохранены!".to_string(),
-            ));
-        }
+        egui::Frame::none()
+            .fill(BG_CARD)
+            .rounding(Rounding::same(12.0))
+            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+            .inner_margin(egui::Margin::same(20.0))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+
+                ui.label(
+                    RichText::new("Папка для установки приложений")
+                        .size(14.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(8.0);
+
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.settings.download_path)
+                            .desired_width(ui.available_width() - 104.0),
+                    );
+                    if secondary_button(ui, "Обзор", Vec2::new(92.0, 32.0)).clicked() {
+                        let mut dialog = rfd::FileDialog::new();
+                        if Path::new(&self.settings.download_path).exists() {
+                            dialog = dialog.set_directory(&self.settings.download_path);
+                        }
+                        if let Some(folder) = dialog.pick_folder() {
+                            self.settings.download_path = folder.to_string_lossy().to_string();
+                            self.refresh_installation_status();
+                        }
+                    }
+                });
+
+                ui.add_space(18.0);
+
+                if ui
+                    .checkbox(
+                        &mut self.settings.auto_update,
+                        RichText::new("Автоматически проверять обновления")
+                            .size(14.0)
+                            .color(TEXT_PRIMARY),
+                    )
+                    .changed()
+                {
+                    self.save_settings();
+                }
+
+                ui.add_space(20.0);
+
+                if primary_button(ui, "Сохранить настройки", Vec2::new(190.0, 36.0)).clicked() {
+                    self.save_settings();
+                    self.refresh_installation_status();
+                    self.status_text = "Настройки сохранены".to_string();
+                    self.dialog = Some((
+                        "Настройки".to_string(),
+                        "Настройки успешно сохранены!".to_string(),
+                    ));
+                }
+            });
     }
 
     fn render_details_window(&mut self, ctx: &egui::Context) -> Option<UiAction> {
@@ -670,16 +737,17 @@ impl VoiceAppsStore {
         let mut open_window = true;
         let app = &self.apps[idx];
 
-        egui::Window::new(format!("{} — Детали", app.name))
+        egui::Window::new(format!("{} — Подробнее", app.name))
             .open(&mut open_window)
             .collapsible(false)
             .resizable(true)
-            .default_size([760.0, 620.0])
+            .default_size([740.0, 600.0])
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
                 egui::Frame::window(&ctx.style())
-                    .fill(BG_DARK)
-                    .stroke(Stroke::new(1.0, BG_LIGHT))
+                    .fill(BG_CARD)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .rounding(Rounding::same(14.0))
                     .inner_margin(egui::Margin::same(22.0)),
             )
             .show(ctx, |ui| {
@@ -692,38 +760,36 @@ impl VoiceAppsStore {
                                 .color(TEXT_PRIMARY),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "⭐ {:.1}  •  📥 {}",
-                                    app.rating, app.downloads
-                                ))
-                                .size(14.0)
-                                .color(TEXT_SECONDARY),
+                            badge_pill(
+                                ui,
+                                &format!("★ {:.1}  •  {}", app.rating, app.downloads),
+                                ACCENT,
                             );
                         });
                     });
 
-                    ui.add_space(10.0);
+                    ui.add_space(8.0);
                     ui.label(
                         RichText::new(format!(
-                            "Версия: {}  •  Размер: {}  •  Разработчик: {}\nКатегория: {}  •  Цена: {}",
+                            "Версия {}  •  {}  •  {}  •  {}  •  {}",
                             app.version, app.size, app.developer, app.category, app.price
                         ))
-                        .size(13.0)
+                        .size(12.5)
                         .color(TEXT_SECONDARY),
                     );
 
                     ui.add_space(16.0);
                     ui.label(
-                        RichText::new("📋 Описание:")
-                            .size(15.0)
+                        RichText::new("Описание")
+                            .size(14.0)
                             .strong()
                             .color(TEXT_PRIMARY),
                     );
                     ui.add_space(6.0);
                     egui::Frame::none()
-                        .fill(BG_LIGHT)
-                        .rounding(Rounding::same(8.0))
+                        .fill(BG_SURFACE)
+                        .rounding(Rounding::same(10.0))
+                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
                         .inner_margin(egui::Margin::same(12.0))
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
@@ -732,8 +798,8 @@ impl VoiceAppsStore {
 
                     ui.add_space(16.0);
                     ui.label(
-                        RichText::new("✨ Особенности:")
-                            .size(15.0)
+                        RichText::new("Возможности")
+                            .size(14.0)
                             .strong()
                             .color(TEXT_PRIMARY),
                     );
@@ -748,8 +814,8 @@ impl VoiceAppsStore {
 
                     ui.add_space(16.0);
                     ui.label(
-                        RichText::new("⚙ Системные требования:")
-                            .size(15.0)
+                        RichText::new("Системные требования")
+                            .size(14.0)
                             .strong()
                             .color(TEXT_PRIMARY),
                     );
@@ -765,39 +831,23 @@ impl VoiceAppsStore {
                     ui.add_space(20.0);
                     ui.horizontal(|ui| {
                         if app.installed {
-                            if primary_button(
-                                ui,
-                                "▶ Запустить приложение",
-                                Vec2::new(190.0, 36.0),
-                            )
-                            .clicked()
-                            {
+                            if primary_button(ui, "Запустить", Vec2::new(130.0, 36.0)).clicked() {
                                 action = Some(UiAction::Run(idx));
                             }
                             ui.add_space(8.0);
-                            if secondary_button(
-                                ui,
-                                "🗑 Удалить приложение",
-                                Vec2::new(180.0, 36.0),
-                            )
-                            .clicked()
-                            {
+                            if secondary_button(ui, "Удалить", Vec2::new(115.0, 36.0)).clicked() {
                                 action = Some(UiAction::Uninstall(idx));
                             }
-                        } else if primary_button(
-                            ui,
-                            "📥 Установить приложение",
-                            Vec2::new(200.0, 36.0),
-                        )
-                        .clicked()
+                        } else if primary_button(ui, "Скачать", Vec2::new(130.0, 36.0)).clicked()
                         {
                             action = Some(UiAction::Install(idx));
                         }
 
-                        ui.add_space(8.0);
-                        if secondary_button(ui, "🌐 Google Диск", Vec2::new(130.0, 36.0)).clicked()
-                        {
-                            let _ = open::that(app.gdrive_url);
+                        if !app.download_url.is_empty() {
+                            ui.add_space(8.0);
+                            if secondary_button(ui, "Ссылка", Vec2::new(100.0, 36.0)).clicked() {
+                                let _ = open::that(app.download_url);
+                            }
                         }
                     });
                 });
@@ -823,8 +873,9 @@ impl VoiceAppsStore {
             .fixed_size([420.0, 140.0])
             .frame(
                 egui::Frame::window(&ctx.style())
-                    .fill(BG_MEDIUM)
-                    .stroke(Stroke::new(1.0, PRIMARY))
+                    .fill(BG_CARD)
+                    .stroke(Stroke::new(1.0, ACCENT))
+                    .rounding(Rounding::same(12.0))
                     .inner_margin(egui::Margin::same(18.0)),
             )
             .show(ctx, |ui| {
@@ -873,7 +924,7 @@ impl eframe::App for VoiceAppsStore {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(BG_DARK)
+                    .fill(BG_APP)
                     .inner_margin(egui::Margin::same(24.0)),
             )
             .show(ctx, |ui| match self.current_view {
@@ -902,48 +953,30 @@ fn render_app_card(ui: &mut egui::Ui, idx: usize, app: &AppInfo) -> Option<UiAct
     let mut action = None;
 
     egui::Frame::none()
-        .fill(CARD_COLOR)
-        .rounding(Rounding::same(10.0))
+        .fill(BG_CARD)
+        .rounding(Rounding::same(12.0))
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
         .inner_margin(egui::Margin::same(18.0))
-        .stroke(Stroke::new(1.0, BG_LIGHT))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
 
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(app.name)
-                        .size(18.0)
+                        .size(17.0)
                         .strong()
                         .color(TEXT_PRIMARY),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("⭐ {:.1}", app.rating))
-                            .size(13.0)
-                            .color(TEXT_PRIMARY),
-                    );
+                    badge_pill(ui, &format!("★ {:.1}", app.rating), ACCENT);
                 });
             });
 
-            ui.add_space(10.0);
-
-            let short_desc = app.description.split("\n\n").next().unwrap_or(app.description);
-            egui::Frame::none()
-                .fill(BG_LIGHT)
-                .rounding(Rounding::same(6.0))
-                .inner_margin(egui::Margin::same(10.0))
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.set_min_height(66.0);
-                    ui.label(RichText::new(short_desc).size(12.5).color(TEXT_PRIMARY));
-                });
-
-            ui.add_space(10.0);
-
+            ui.add_space(4.0);
             ui.label(
                 RichText::new(format!(
-                    "📦 {}  •  🏷 v{}  •  👤 {}",
-                    app.size, app.version, app.developer
+                    "{}  •  v{}  •  {}",
+                    app.category, app.version, app.size
                 ))
                 .size(12.0)
                 .color(TEXT_SECONDARY),
@@ -951,21 +984,34 @@ fn render_app_card(ui: &mut egui::Ui, idx: usize, app: &AppInfo) -> Option<UiAct
 
             ui.add_space(12.0);
 
+            let short_desc = app.description.split("\n\n").next().unwrap_or(app.description);
+            egui::Frame::none()
+                .fill(BG_SURFACE)
+                .rounding(Rounding::same(8.0))
+                .inner_margin(egui::Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.set_min_height(64.0);
+                    ui.label(RichText::new(short_desc).size(12.5).color(TEXT_PRIMARY));
+                });
+
+            ui.add_space(14.0);
+
             ui.horizontal(|ui| {
                 if app.installed {
-                    if primary_button(ui, "▶ Запустить", Vec2::new(112.0, 32.0)).clicked() {
+                    if primary_button(ui, "Запустить", Vec2::new(112.0, 34.0)).clicked() {
                         action = Some(UiAction::Run(idx));
                     }
-                    ui.add_space(6.0);
-                    if secondary_button(ui, "🗑 Удалить", Vec2::new(98.0, 32.0)).clicked() {
+                    ui.add_space(8.0);
+                    if secondary_button(ui, "Удалить", Vec2::new(96.0, 34.0)).clicked() {
                         action = Some(UiAction::Uninstall(idx));
                     }
-                } else if primary_button(ui, "📥 Установить", Vec2::new(124.0, 32.0)).clicked() {
+                } else if primary_button(ui, "Скачать", Vec2::new(116.0, 34.0)).clicked() {
                     action = Some(UiAction::Install(idx));
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if secondary_button(ui, "📖 Подробнее", Vec2::new(112.0, 32.0)).clicked() {
+                    if secondary_button(ui, "Подробнее", Vec2::new(108.0, 34.0)).clicked() {
                         action = Some(UiAction::OpenDetails(idx));
                     }
                 });
@@ -975,60 +1021,65 @@ fn render_app_card(ui: &mut egui::Ui, idx: usize, app: &AppInfo) -> Option<UiAct
     action
 }
 
+fn badge_pill(ui: &mut egui::Ui, text: &str, color: Color32) {
+    egui::Frame::none()
+        .fill(BG_SURFACE)
+        .rounding(Rounding::same(99.0))
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .inner_margin(egui::Margin::symmetric(10.0, 3.0))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(11.0).strong().color(color));
+        });
+}
+
 fn primary_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(text).size(13.0).strong().color(Color32::BLACK))
-            .fill(PRIMARY)
-            .rounding(Rounding::same(6.0))
-            .min_size(min_size),
+    let btn = egui::Button::new(
+        RichText::new(text)
+            .size(13.0)
+            .strong()
+            .color(Color32::from_rgb(10, 15, 13)),
     )
+    .fill(ACCENT)
+    .rounding(Rounding::same(8.0))
+    .min_size(min_size);
+
+    let resp = ui.add(btn);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
 }
 
 fn secondary_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(text).size(13.0).color(TEXT_PRIMARY))
-            .fill(BG_LIGHT)
-            .rounding(Rounding::same(6.0))
-            .min_size(min_size),
-    )
+    let btn = egui::Button::new(RichText::new(text).size(13.0).color(TEXT_PRIMARY))
+        .fill(BG_SURFACE)
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .rounding(Rounding::same(8.0))
+        .min_size(min_size);
+
+    let resp = ui.add(btn);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
 }
 
-fn download_from_gdrive(
-    gdrive_id: &str,
+fn download_direct_url(
+    url: &str,
     final_path: &Path,
     app_name: &str,
     shared_state: &Arc<Mutex<DownloadState>>,
     ctx: &egui::Context,
 ) -> Result<(), String> {
     let client = reqwest::blocking::Client::builder()
-        .cookie_store(true)
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
         .build()
         .map_err(|e| e.to_string())?;
 
-    let url = format!(
-        "https://drive.usercontent.google.com/download?id={}&export=download&confirm=t",
-        gdrive_id
-    );
-
-    let mut response = client.get(&url).send().map_err(|e| e.to_string())?;
+    let mut response = client.get(url).send().map_err(|e| e.to_string())?;
 
     if !response.status().is_success() {
         return Err(format!("Сервер вернул код {}", response.status()));
-    }
-
-    let is_html = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|ct| ct.contains("text/html"))
-        .unwrap_or(false);
-
-    if is_html {
-        return Err(
-            "Google Диск вернул HTML-страницу вместо файла (превышена квота или закрыт доступ). Откройте ссылку вручную через «Подробнее»."
-                .to_string(),
-        );
     }
 
     let total_size = response.content_length().unwrap_or(0);
@@ -1113,13 +1164,16 @@ fn configure_fonts(ctx: &egui::Context) {
 
 fn configure_visuals(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = BG_DARK;
-    visuals.window_fill = BG_MEDIUM;
-    visuals.extreme_bg_color = BG_LIGHT;
-    visuals.widgets.inactive.bg_fill = BG_LIGHT;
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(56, 56, 56);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(66, 66, 66);
-    visuals.selection.bg_fill = PRIMARY;
+    visuals.panel_fill = BG_APP;
+    visuals.window_fill = BG_CARD;
+    visuals.extreme_bg_color = BG_SURFACE;
+    visuals.widgets.inactive.bg_fill = BG_SURFACE;
+    visuals.widgets.inactive.rounding = Rounding::same(8.0);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(42, 49, 61);
+    visuals.widgets.hovered.rounding = Rounding::same(8.0);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(52, 60, 75);
+    visuals.widgets.active.rounding = Rounding::same(8.0);
+    visuals.selection.bg_fill = ACCENT;
     visuals.selection.stroke = Stroke::new(1.0, Color32::BLACK);
     ctx.set_visuals(visuals);
 }
@@ -1127,7 +1181,7 @@ fn configure_visuals(ctx: &egui::Context) {
 fn build_apps_data() -> Vec<AppInfo> {
     vec![
         AppInfo {
-            name: "🖱 Авто Кликер",
+            name: "Авто Кликер",
             version: "1.2.0",
             description: "Автоматический кликер для профессионального использования. Мощный инструмент для автоматизации любых задач, требующих повторяющихся кликов. Идеальное решение для геймеров, тестировщиков программного обеспечения и всех, кто хочет оптимизировать свою работу за компьютером.\n\nОсновные возможности:\n• Интеллектуальное распознавание элементов интерфейса\n• Запись и воспроизведение сложных сценариев кликов\n• Работа в фоновом режиме без вмешательства в пользовательский опыт\n• Поддержка всех популярных игр и приложений",
             category: "Автоматизация",
@@ -1153,12 +1207,11 @@ fn build_apps_data() -> Vec<AppInfo> {
                 "50MB свободного места",
             ],
             file_name: "auto_clicker.exe",
-            gdrive_url: "https://drive.google.com/file/d/12sdKr3gYontrw9uPpp1EBlhXi2OiuiMw/view?usp=sharing",
-            gdrive_id: "12sdKr3gYontrw9uPpp1EBlhXi2OiuiMw",
+            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/auto_clicker.exe",
             installed: false,
         },
         AppInfo {
-            name: "🎤 Голосовой Ввод",
+            name: "Голосовой Ввод",
             version: "2.1.0",
             description: "Инновационная система голосового ввода с передовыми технологиями. Революционное приложение для преобразования речи в текст с использованием современных нейросетевых технологий. Распознает русскую речь с высокой точностью и автоматически форматирует текст согласно правилам грамматики.\n\nКлючевые преимущества:\n• Точность распознавания 98.7% для русского языка\n• Автоматическая пунктуация и капитализация\n• Поддержка специализированной лексики\n• Работа в режиме реального времени",
             category: "Голосовой ввод",
@@ -1186,12 +1239,11 @@ fn build_apps_data() -> Vec<AppInfo> {
                 "Интернет-соединение",
             ],
             file_name: "voice_typing.exe",
-            gdrive_url: "https://drive.google.com/file/d/1WV33LsPVQ6LhqVLRVvuHmb2OiKns2_Sm/view?usp=sharing",
-            gdrive_id: "1WV33LsPVQ6LhqVLRVvuHmb2OiKns2_Sm",
+            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/voice_typing.exe",
             installed: false,
         },
         AppInfo {
-            name: "⚡ Помощник Сергей",
+            name: "Помощник Сергей",
             version: "3.5.0",
             description: "Умный голосовой помощник с расширенными возможностями. Мощный голосовой ассистент, который превратит ваш компьютер в интеллектуальную рабочую станцию. Управляйте играми, приложениями и системными функциями с помощью простых голосовых команд на естественном языке.\n\nОсобенности системы:\n• Интеграция с 150+ популярными играми и приложениями\n• Контекстное понимание команд и запросов\n• Автоматизация рутинных системных задач\n• Расширенная поддержка мультимедиа",
             category: "Голосовые помощники",
@@ -1219,12 +1271,11 @@ fn build_apps_data() -> Vec<AppInfo> {
                 "Стабильный интернет",
             ],
             file_name: "sergey_assistant.exe",
-            gdrive_url: "https://drive.google.com/file/d/1TRPQD4QbWOMMRHNTmQ0XsH0fjzhXV4_q/view?usp=sharing",
-            gdrive_id: "1TRPQD4QbWOMMRHNTmQ0XsH0fjzhXV4_q",
+            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/sergey_assistant.exe",
             installed: false,
         },
         AppInfo {
-            name: "🎤 Помощник Декстер",
+            name: "Помощник Декстер",
             version: "4.2.0",
             description: "Мощнейший голосовой помощник для профессионального использования. Флагманский продукт 99SQUAD STUDIO — продвинутая система голосового управления с глубокой интеграцией современных технологий. Предназначен для пользователей, которые требуют максимальной производительности и автоматизации от своего компьютера.\n\nПремиум-функционал:\n• Управление 500+ приложениями и играми\n• Интеграция с IoT устройствами умного дома\n• Продвинутое понимание контекста\n• Профессиональные инструменты автоматизации",
             category: "Голосовые помощники",
@@ -1254,8 +1305,7 @@ fn build_apps_data() -> Vec<AppInfo> {
                 "Высокоскоростной интернет",
             ],
             file_name: "dexter_assistant.exe",
-            gdrive_url: "https://drive.google.com/file/d/16-0LyTf16pogLb3AP7c_c9TIYa7Mmh4y/view?usp=sharing",
-            gdrive_id: "16-0LyTf16pogLb3AP7c_c9TIYa7Mmh4y",
+            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/dexter_assistant.exe",
             installed: false,
         },
     ]
