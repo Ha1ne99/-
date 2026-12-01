@@ -3,7 +3,7 @@
 use eframe::egui;
 use egui::{
     Align, Align2, Area, Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Frame,
-    Id, Key, Layout, Margin, Order, Pos2, Rect, RichText, Rounding, Sense, Stroke, Vec2,
+    Id, Key, Layout, Margin, Order, Pos2, Rect, RichText, Rounding, Sense, Stroke, UiBuilder, Vec2,
 };
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -104,7 +104,7 @@ struct DownloadState {
     app_name: String,
     progress: f32,
     status: String,
-    finished_event: Option<(String, String, bool)>, // (title, message, is_error)
+    finished_event: Option<(String, String, bool)>,
 }
 
 enum UiAction {
@@ -159,7 +159,13 @@ impl StudioLauncher {
         }
     }
 
-    fn show_toast(&mut self, title: impl Into<String>, msg: impl Into<String>, accent: Color32, now: f64) {
+    fn show_toast(
+        &mut self,
+        title: impl Into<String>,
+        msg: impl Into<String>,
+        accent: Color32,
+        now: f64,
+    ) {
         self.toast = Some(Toast {
             title: title.into(),
             message: msg.into(),
@@ -186,24 +192,29 @@ impl StudioLauncher {
     }
 
     fn start_install(&mut self, idx: usize, ctx: &egui::Context, now: f64) {
-        {
+        let busy_app = {
             let state = self.download_state.lock().unwrap();
             if state.in_progress {
-                self.show_toast(
-                    "Загрузка уже идёт",
-                    format!("Дождитесь завершения «{}»", state.app_name),
-                    Color32::from_rgb(245, 158, 11),
-                    now,
-                );
-                return;
+                Some(state.app_name.clone())
+            } else {
+                None
             }
+        };
+
+        if let Some(name) = busy_app {
+            self.show_toast(
+                "Загрузка уже идёт",
+                format!("Дождитесь завершения «{}»", name),
+                Color32::from_rgb(245, 158, 11),
+                now,
+            );
+            return;
         }
 
-        let app = &self.apps[idx];
-        let app_name = app.name.to_string();
-        let url = app.download_url.trim().to_string();
+        let app_name = self.apps[idx].name.to_string();
+        let url = self.apps[idx].download_url.trim().to_string();
         let download_dir = PathBuf::from(&self.settings.download_path);
-        let final_path = download_dir.join(app.file_name);
+        let final_path = download_dir.join(self.apps[idx].file_name);
 
         if url.is_empty() || (!url.starts_with("https://") && !url.starts_with("http://")) {
             self.show_toast(
@@ -269,14 +280,16 @@ impl StudioLauncher {
     }
 
     fn run_app(&mut self, idx: usize, now: f64) {
-        let app = &self.apps[idx];
-        let file_path = self.app_file_path(app.file_name);
+        let app_name = self.apps[idx].name;
+        let file_name = self.apps[idx].file_name;
+        let accent = self.apps[idx].accent;
+        let file_path = self.app_file_path(file_name);
 
         if !file_path.exists() {
             self.refresh_installation_status();
             self.show_toast(
                 "Файл не найден",
-                format!("{} отсутствует на диске", app.file_name),
+                format!("{} отсутствует на диске", file_name),
                 RED_ERR,
                 now,
             );
@@ -285,7 +298,7 @@ impl StudioLauncher {
 
         match Command::new(&file_path).spawn() {
             Ok(_) => {
-                self.show_toast("Запущено", format!("Открывается {}", app.name), app.accent, now);
+                self.show_toast("Запущено", format!("Открывается {}", app_name), accent, now);
             }
             Err(err) => {
                 self.show_toast("Ошибка запуска", err.to_string(), RED_ERR, now);
@@ -294,7 +307,7 @@ impl StudioLauncher {
     }
 
     fn uninstall_app(&mut self, idx: usize, now: f64) {
-        let app_name = self.apps[idx].name.to_string();
+        let app_name = self.apps[idx].name;
         let file_path = self.app_file_path(self.apps[idx].file_name);
 
         if !file_path.exists() {
@@ -306,7 +319,12 @@ impl StudioLauncher {
         match fs::remove_file(&file_path) {
             Ok(_) => {
                 self.apps[idx].installed = false;
-                self.show_toast("Удалено", format!("{} удалён с диска", app_name), TEXT_SECONDARY, now);
+                self.show_toast(
+                    "Удалено",
+                    format!("{} удалён с диска", app_name),
+                    TEXT_SECONDARY,
+                    now,
+                );
             }
             Err(err) => {
                 self.show_toast("Ошибка удаления", err.to_string(), RED_ERR, now);
@@ -347,16 +365,15 @@ impl StudioLauncher {
             .frame(
                 Frame::none()
                     .fill(BG_HEADER)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                     .inner_margin(Margin::symmetric(28.0, 12.0)),
             )
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
 
                 // Левый блок: логотип 99SQ + название
-                ui.allocate_ui_at_rect(rect, |ui| {
+                ui.allocate_new_ui(UiBuilder::new().max_rect(rect), |ui| {
                     ui.horizontal_centered(|ui| {
-                        // Квадратный монохромный значок 99SQ
                         let (logo_rect, _) =
                             ui.allocate_exact_size(Vec2::new(36.0, 36.0), Sense::hover());
                         ui.painter()
@@ -364,7 +381,7 @@ impl StudioLauncher {
                         ui.painter().rect_stroke(
                             logo_rect,
                             Rounding::same(9.0),
-                            Stroke::new(1.0, BORDER_BRIGHT),
+                            Stroke::new(1.0_f32, BORDER_BRIGHT),
                         );
                         ui.painter().text(
                             Pos2::new(logo_rect.center().x, logo_rect.center().y - 6.0),
@@ -400,13 +417,12 @@ impl StudioLauncher {
                 });
 
                 // Центр: сегментированная капсула навигации
-                let nav_width = 368.0;
-                let nav_rect = Rect::from_center_size(rect.center(), Vec2::new(nav_width, 40.0));
-                ui.allocate_ui_at_rect(nav_rect, |ui| {
+                let nav_rect = Rect::from_center_size(rect.center(), Vec2::new(368.0, 40.0));
+                ui.allocate_new_ui(UiBuilder::new().max_rect(nav_rect), |ui| {
                     Frame::none()
                         .fill(BG_CARD)
                         .rounding(Rounding::same(99.0))
-                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                         .inner_margin(Margin::same(4.0))
                         .show(ui, |ui| {
                             let inner = ui.max_rect();
@@ -422,7 +438,6 @@ impl StudioLauncher {
                                 0.18,
                             );
 
-                            // Скользящая подложка активной вкладки
                             let pill_rect = Rect::from_min_size(
                                 Pos2::new(inner.left() + slide * tab_w, inner.top()),
                                 Vec2::new(tab_w, inner.height()),
@@ -432,7 +447,7 @@ impl StudioLauncher {
                             ui.painter().rect_stroke(
                                 pill_rect,
                                 Rounding::same(99.0),
-                                Stroke::new(1.0, BORDER_BRIGHT),
+                                Stroke::new(1.0_f32, BORDER_BRIGHT),
                             );
 
                             let lib_label = if installed_count > 0 {
@@ -482,7 +497,7 @@ impl StudioLauncher {
                 });
 
                 // Правый блок: соцсети
-                ui.allocate_ui_at_rect(rect, |ui| {
+                ui.allocate_new_ui(UiBuilder::new().max_rect(rect), |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if pill_ghost_button(ui, "YouTube", Vec2::new(84.0, 32.0)).clicked() {
                             let _ = open::that("https://www.youtube.com/@Ha1ne99");
@@ -508,16 +523,15 @@ impl StudioLauncher {
             .show(ui, |ui| {
                 ui.add_space((1.0 - anim_t) * 14.0);
 
-                // Ограничим ширину контента для аккуратного вида на широких мониторах
                 let max_w = ui.available_width().min(1220.0);
                 let side_pad = ((ui.available_width() - max_w) * 0.5).max(0.0);
 
                 Frame::none()
                     .inner_margin(Margin::symmetric(side_pad, 0.0))
                     .show(ui, |ui| {
-                        // Hero-баннер флагмана (скрывается при поиске)
                         if self.search_query.trim().is_empty() && self.selected_category == "Все" {
-                            if let Some(a) = render_hero_banner(ui, 3, &self.apps[3], &dl_snapshot) {
+                            if let Some(a) = render_hero_banner(ui, 3, &self.apps[3], &dl_snapshot)
+                            {
                                 action = Some(a);
                             }
                             ui.add_space(22.0);
@@ -534,8 +548,7 @@ impl StudioLauncher {
 
                             for cat in categories {
                                 let active = self.selected_category == cat;
-                                let resp = category_chip(ui, cat, active);
-                                if resp.clicked() {
+                                if category_chip(ui, cat, active).clicked() {
                                     self.selected_category = cat.to_string();
                                 }
                                 ui.add_space(4.0);
@@ -545,7 +558,7 @@ impl StudioLauncher {
                                 Frame::none()
                                     .fill(BG_CARD)
                                     .rounding(Rounding::same(99.0))
-                                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                                     .inner_margin(Margin::symmetric(14.0, 7.0))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
@@ -720,7 +733,7 @@ impl StudioLauncher {
                             Frame::none()
                                 .fill(BG_CARD)
                                 .rounding(Rounding::same(18.0))
-                                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                                 .inner_margin(Margin::symmetric(24.0, 52.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
@@ -759,7 +772,7 @@ impl StudioLauncher {
                             Frame::none()
                                 .fill(BG_CARD)
                                 .rounding(Rounding::same(16.0))
-                                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                                 .inner_margin(Margin::same(16.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
@@ -860,11 +873,10 @@ impl StudioLauncher {
 
                         ui.add_space(22.0);
 
-                        // Карточка хранилища
                         Frame::none()
                             .fill(BG_CARD)
                             .rounding(Rounding::same(18.0))
-                            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                             .inner_margin(Margin::same(22.0))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
@@ -888,7 +900,7 @@ impl StudioLauncher {
                                     Frame::none()
                                         .fill(BG_SURFACE)
                                         .rounding(Rounding::same(10.0))
-                                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                                         .inner_margin(Margin::symmetric(12.0, 8.0))
                                         .show(ui, |ui| {
                                             ui.add(
@@ -932,11 +944,10 @@ impl StudioLauncher {
 
                         ui.add_space(14.0);
 
-                        // Карточка системы
                         Frame::none()
                             .fill(BG_CARD)
                             .rounding(Rounding::same(18.0))
-                            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                             .inner_margin(Margin::same(22.0))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
@@ -1023,10 +1034,8 @@ impl StudioLauncher {
         let mut action = None;
         let mut close_requested = false;
         let app = &self.apps[idx];
-
         let screen = ctx.screen_rect();
 
-        // Затемнение фона
         Area::new(Id::new("modal_backdrop"))
             .order(Order::Middle)
             .fixed_pos(screen.min)
@@ -1053,13 +1062,12 @@ impl StudioLauncher {
                 Frame::none()
                     .fill(BG_CARD)
                     .rounding(Rounding::same(22.0))
-                    .stroke(Stroke::new(1.0, BORDER_BRIGHT))
+                    .stroke(Stroke::new(1.0_f32, BORDER_BRIGHT))
                     .inner_margin(Margin::same(24.0))
                     .show(ui, |ui| {
                         ui.set_width(modal_w);
                         ui.set_height(modal_h);
 
-                        // Шапка модалки
                         ui.horizontal(|ui| {
                             paint_app_icon(ui, app.icon, app.accent, 52.0);
                             ui.add_space(14.0);
@@ -1110,7 +1118,6 @@ impl StudioLauncher {
                         ui.separator();
                         ui.add_space(14.0);
 
-                        // Прокручиваемое тело
                         egui::ScrollArea::vertical()
                             .max_height(modal_h - 152.0)
                             .show(ui, |ui| {
@@ -1160,7 +1167,7 @@ impl StudioLauncher {
                                     Frame::none()
                                         .fill(BG_SURFACE)
                                         .rounding(Rounding::same(14.0))
-                                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                                         .inner_margin(Margin::same(14.0))
                                         .show(&mut cols[1], |ui| {
                                             ui.set_min_width(ui.available_width());
@@ -1185,7 +1192,6 @@ impl StudioLauncher {
                                 });
                             });
 
-                        // Нижняя панель действий
                         ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                             ui.horizontal(|ui| {
                                 if app.installed {
@@ -1235,7 +1241,6 @@ impl StudioLauncher {
     }
 
     fn render_floating_hud(&mut self, ctx: &egui::Context, now: f64) {
-        // Плавающая капсула активной загрузки внизу по центру
         let (in_progress, app_name, progress, status) = {
             let s = self.download_state.lock().unwrap();
             (s.in_progress, s.app_name.clone(), s.progress, s.status.clone())
@@ -1249,7 +1254,7 @@ impl StudioLauncher {
                     Frame::none()
                         .fill(Color32::from_rgba_unmultiplied(18, 18, 24, 245))
                         .rounding(Rounding::same(16.0))
-                        .stroke(Stroke::new(1.0, BORDER_BRIGHT))
+                        .stroke(Stroke::new(1.0_f32, BORDER_BRIGHT))
                         .inner_margin(Margin::symmetric(18.0, 12.0))
                         .show(ui, |ui| {
                             ui.set_width(360.0);
@@ -1262,9 +1267,7 @@ impl StudioLauncher {
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
-                                        RichText::new(status)
-                                            .size(12.0)
-                                            .color(TEXT_SECONDARY),
+                                        RichText::new(status).size(12.0).color(TEXT_SECONDARY),
                                     );
                                 });
                             });
@@ -1274,7 +1277,6 @@ impl StudioLauncher {
                 });
         }
 
-        // Toast-уведомление в правом нижнем углу
         if let Some(toast) = self.toast.clone() {
             let elapsed = now - toast.created_at;
             if elapsed > 4.2 {
@@ -1291,7 +1293,7 @@ impl StudioLauncher {
                         let resp = Frame::none()
                             .fill(Color32::from_rgba_unmultiplied(20, 20, 27, 248))
                             .rounding(Rounding::same(14.0))
-                            .stroke(Stroke::new(1.0, BORDER_BRIGHT))
+                            .stroke(Stroke::new(1.0_f32, BORDER_BRIGHT))
                             .inner_margin(Margin::symmetric(16.0, 12.0))
                             .show(ui, |ui| {
                                 ui.set_min_width(240.0);
@@ -1392,12 +1394,11 @@ fn render_hero_banner(
     let frame = Frame::none()
         .fill(BG_CARD)
         .rounding(Rounding::same(22.0))
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .inner_margin(Margin::same(26.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
 
-            // Мягкое декоративное свечение справа внутри баннера
             let rect = ui.max_rect();
             let glow_center = Pos2::new(rect.right() - 120.0, rect.center().y);
             for i in 0..4 {
@@ -1406,7 +1407,12 @@ fn render_hero_banner(
                 ui.painter().circle_filled(
                     glow_center,
                     r,
-                    Color32::from_rgba_unmultiplied(app.accent.r(), app.accent.g(), app.accent.b(), a as u8),
+                    Color32::from_rgba_unmultiplied(
+                        app.accent.r(),
+                        app.accent.g(),
+                        app.accent.b(),
+                        a as u8,
+                    ),
                 );
             }
 
@@ -1419,7 +1425,11 @@ fn render_hero_banner(
                         ui.add_space(6.0);
                         tag_badge(ui, &format!("v{}", app.version), TEXT_SECONDARY);
                         ui.add_space(6.0);
-                        tag_badge(ui, &format!("★ {:.1}", app.rating), Color32::from_rgb(250, 204, 21));
+                        tag_badge(
+                            ui,
+                            &format!("★ {:.1}", app.rating),
+                            Color32::from_rgb(250, 204, 21),
+                        );
                     });
 
                     ui.add_space(12.0);
@@ -1430,21 +1440,12 @@ fn render_hero_banner(
                             .color(TEXT_PRIMARY),
                     );
                     ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(app.tagline)
-                            .size(14.5)
-                            .color(TEXT_SECONDARY),
-                    );
+                    ui.label(RichText::new(app.tagline).size(14.5).color(TEXT_SECONDARY));
 
                     ui.add_space(18.0);
                     if is_downloading_this {
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(&dl.3)
-                                    .size(12.5)
-                                    .strong()
-                                    .color(app.accent),
-                            );
+                            ui.label(RichText::new(&dl.3).size(12.5).strong().color(app.accent));
                         });
                         ui.add_space(6.0);
                         ui.allocate_ui(Vec2::new(300.0, 8.0), |ui| {
@@ -1467,9 +1468,12 @@ fn render_hero_banner(
                             }
                             ui.add_space(14.0);
                             ui.label(
-                                RichText::new(format!("{}  •  {} загрузок", app.size, app.downloads))
-                                    .size(12.5)
-                                    .color(TEXT_MUTED),
+                                RichText::new(format!(
+                                    "{}  •  {} загрузок",
+                                    app.size, app.downloads
+                                ))
+                                .size(12.5)
+                                .color(TEXT_MUTED),
                             );
                         });
                     }
@@ -1482,7 +1486,6 @@ fn render_hero_banner(
             });
         });
 
-    // Тонкий верхний акцентный блик
     let r = frame.response.rect;
     ui.painter().line_segment(
         [
@@ -1490,7 +1493,7 @@ fn render_hero_banner(
             Pos2::new(r.right() - 24.0, r.top() + 1.0),
         ],
         Stroke::new(
-            1.0,
+            1.0_f32,
             Color32::from_rgba_unmultiplied(app.accent.r(), app.accent.g(), app.accent.b(), 90),
         ),
     );
@@ -1520,12 +1523,11 @@ fn render_bento_card(
     let resp = Frame::none()
         .fill(bg)
         .rounding(Rounding::same(18.0))
-        .stroke(Stroke::new(1.0, border))
+        .stroke(Stroke::new(1.0_f32, border))
         .inner_margin(Margin::same(20.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
 
-            // Шапка карточки: иконка + название + рейтинг
             ui.horizontal(|ui| {
                 paint_app_icon(ui, app.icon, app.accent, 46.0);
                 ui.add_space(12.0);
@@ -1558,13 +1560,8 @@ fn render_bento_card(
 
             ui.add_space(14.0);
 
-            // Краткое описание
             ui.allocate_ui(Vec2::new(ui.available_width(), 44.0), |ui| {
-                ui.label(
-                    RichText::new(app.tagline)
-                        .size(13.0)
-                        .color(TEXT_SECONDARY),
-                );
+                ui.label(RichText::new(app.tagline).size(13.0).color(TEXT_SECONDARY));
             });
 
             ui.add_space(14.0);
@@ -1626,7 +1623,6 @@ fn paint_app_icon(ui: &mut egui::Ui, kind: IconKind, accent: Color32, size: f32)
     let p = ui.painter();
     let rounding = Rounding::same(size * 0.26);
 
-    // Мягкий тонированный фон иконки
     p.rect_filled(
         rect,
         rounding,
@@ -1636,7 +1632,7 @@ fn paint_app_icon(ui: &mut egui::Ui, kind: IconKind, accent: Color32, size: f32)
         rect,
         rounding,
         Stroke::new(
-            1.0,
+            1.0_f32,
             Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 95),
         ),
     );
@@ -1647,16 +1643,26 @@ fn paint_app_icon(ui: &mut egui::Ui, kind: IconKind, accent: Color32, size: f32)
 
     match kind {
         IconKind::Clicker => {
-            // Прицел / кликер
             p.circle_stroke(c, s * 0.82, stroke);
             p.circle_filled(c, s * 0.24, accent);
-            p.line_segment([Pos2::new(c.x - s * 1.15, c.y), Pos2::new(c.x - s * 0.52, c.y)], stroke);
-            p.line_segment([Pos2::new(c.x + s * 0.52, c.y), Pos2::new(c.x + s * 1.15, c.y)], stroke);
-            p.line_segment([Pos2::new(c.x, c.y - s * 1.15), Pos2::new(c.x, c.y - s * 0.52)], stroke);
-            p.line_segment([Pos2::new(c.x, c.y + s * 0.52), Pos2::new(c.x, c.y + s * 1.15)], stroke);
+            p.line_segment(
+                [Pos2::new(c.x - s * 1.15, c.y), Pos2::new(c.x - s * 0.52, c.y)],
+                stroke,
+            );
+            p.line_segment(
+                [Pos2::new(c.x + s * 0.52, c.y), Pos2::new(c.x + s * 1.15, c.y)],
+                stroke,
+            );
+            p.line_segment(
+                [Pos2::new(c.x, c.y - s * 1.15), Pos2::new(c.x, c.y - s * 0.52)],
+                stroke,
+            );
+            p.line_segment(
+                [Pos2::new(c.x, c.y + s * 0.52), Pos2::new(c.x, c.y + s * 1.15)],
+                stroke,
+            );
         }
         IconKind::Voice => {
-            // Эквалайзер голосового ввода
             let heights = [0.45, 0.95, 1.35, 0.85, 0.5];
             let bar_w = (size * 0.065).max(2.6);
             let gap = bar_w * 1.85;
@@ -1669,7 +1675,6 @@ fn paint_app_icon(ui: &mut egui::Ui, kind: IconKind, accent: Color32, size: f32)
             }
         }
         IconKind::Bolt => {
-            // Молния ассистента
             let p1 = Pos2::new(c.x + s * 0.15, c.y - s * 1.05);
             let p2 = Pos2::new(c.x - s * 0.65, c.y + s * 0.05);
             let p3 = Pos2::new(c.x + s * 0.08, c.y + s * 0.05);
@@ -1684,7 +1689,6 @@ fn paint_app_icon(ui: &mut egui::Ui, kind: IconKind, accent: Color32, size: f32)
             p.line_segment([p6, p1], stroke);
         }
         IconKind::Core => {
-            // Геометрическое ядро флагмана
             let top = Pos2::new(c.x, c.y - s * 1.05);
             let right = Pos2::new(c.x + s * 1.05, c.y);
             let bottom = Pos2::new(c.x, c.y + s * 1.05);
@@ -1727,7 +1731,7 @@ fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     ui.painter().rect_stroke(
         rect,
         Rounding::same(13.0),
-        Stroke::new(1.0, lerp_color(BORDER_BRIGHT, GREEN_OK, anim)),
+        Stroke::new(1.0_f32, lerp_color(BORDER_BRIGHT, GREEN_OK, anim)),
     );
 
     let knob_x = rect.left() + 13.0 + anim * (rect.width() - 26.0);
@@ -1739,10 +1743,15 @@ fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 
 fn tag_badge(ui: &mut egui::Ui, text: &str, color: Color32) {
     Frame::none()
-        .fill(Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 22))
+        .fill(Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            22,
+        ))
         .rounding(Rounding::same(99.0))
         .stroke(Stroke::new(
-            1.0,
+            1.0_f32,
             Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 65),
         ))
         .inner_margin(Margin::symmetric(9.0, 2.5))
@@ -1762,7 +1771,7 @@ fn category_chip(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response
     .stroke(if active {
         Stroke::NONE
     } else {
-        Stroke::new(1.0, BORDER_SUBTLE)
+        Stroke::new(1.0_f32, BORDER_SUBTLE)
     })
     .rounding(Rounding::same(99.0))
     .min_size(Vec2::new(0.0, 32.0));
@@ -1790,7 +1799,7 @@ fn primary_pill(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         let r = resp.rect;
         ui.painter()
-            .rect_stroke(r, Rounding::same(99.0), Stroke::new(1.0, CTA_WHITE_HOVER));
+            .rect_stroke(r, Rounding::same(99.0), Stroke::new(1.0_f32, CTA_WHITE_HOVER));
     }
     resp
 }
@@ -1798,7 +1807,7 @@ fn primary_pill(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response
 fn secondary_pill(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
     let btn = egui::Button::new(RichText::new(text).size(12.5).color(TEXT_PRIMARY))
         .fill(BG_SURFACE)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .rounding(Rounding::same(99.0))
         .min_size(min_size);
 
@@ -1812,7 +1821,7 @@ fn secondary_pill(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Respon
 fn pill_ghost_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
     let btn = egui::Button::new(RichText::new(text).size(12.0).color(TEXT_SECONDARY))
         .fill(BG_CARD)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .rounding(Rounding::same(99.0))
         .min_size(min_size);
 
@@ -1826,7 +1835,10 @@ fn pill_ghost_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Res
 fn danger_pill(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
     let btn = egui::Button::new(RichText::new(text).size(12.5).color(RED_ERR))
         .fill(Color32::from_rgba_unmultiplied(239, 68, 68, 18))
-        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(239, 68, 68, 70)))
+        .stroke(Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(239, 68, 68, 70),
+        ))
         .rounding(Rounding::same(99.0))
         .min_size(min_size);
 
@@ -1945,7 +1957,7 @@ fn configure_visuals(ctx: &egui::Context) {
     visuals.panel_fill = BG_CANVAS;
     visuals.window_fill = BG_CARD;
     visuals.extreme_bg_color = BG_SURFACE;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_SUBTLE);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     visuals.widgets.inactive.bg_fill = BG_SURFACE;
     visuals.widgets.inactive.rounding = Rounding::same(10.0);
     visuals.widgets.hovered.bg_fill = BG_SURFACE_HOVER;
@@ -1953,7 +1965,7 @@ fn configure_visuals(ctx: &egui::Context) {
     visuals.widgets.active.bg_fill = Color32::from_rgb(48, 48, 62);
     visuals.widgets.active.rounding = Rounding::same(10.0);
     visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(248, 250, 252, 40);
-    visuals.selection.stroke = Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.selection.stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
     ctx.set_visuals(visuals);
 }
 
