@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
-use egui::{Color32, RichText, Rounding, Stroke, Vec2};
+use egui::{Color32, Pos2, Rect, RichText, Rounding, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -10,16 +10,22 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const ACCENT: Color32 = Color32::from_rgb(16, 185, 129);
-const ACCENT_SOFT: Color32 = Color32::from_rgb(16, 185, 129);
-const BG_APP: Color32 = Color32::from_rgb(9, 11, 15);
-const BG_SIDEBAR: Color32 = Color32::from_rgb(14, 17, 23);
-const BG_CARD: Color32 = Color32::from_rgb(20, 24, 32);
-const BG_CARD_HOVER: Color32 = Color32::from_rgb(26, 31, 42);
-const BG_SURFACE: Color32 = Color32::from_rgb(29, 34, 45);
-const BORDER_SUBTLE: Color32 = Color32::from_rgb(39, 46, 60);
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 247, 250);
-const TEXT_SECONDARY: Color32 = Color32::from_rgb(148, 163, 184);
+// Палитра Liquid Glass
+const BG_DEEP: Color32 = Color32::from_rgb(6, 9, 16);
+const ACCENT: Color32 = Color32::from_rgb(52, 211, 153);       // Изумрудный неон
+const ACCENT_CYAN: Color32 = Color32::from_rgb(56, 189, 248);  // Небесный блик
+const ACCENT_INDIGO: Color32 = Color32::from_rgb(99, 102, 241); // Глубокий индиго
+
+const GLASS_PANEL: Color32 = Color32::from_rgba_unmultiplied(18, 24, 38, 155);
+const GLASS_CARD: Color32 = Color32::from_rgba_unmultiplied(24, 32, 48, 145);
+const GLASS_CARD_HOVER: Color32 = Color32::from_rgba_unmultiplied(34, 45, 66, 175);
+const GLASS_SURFACE: Color32 = Color32::from_rgba_unmultiplied(255, 255, 255, 14);
+const GLASS_BORDER: Color32 = Color32::from_rgba_unmultiplied(255, 255, 255, 34);
+const GLASS_BORDER_BRIGHT: Color32 = Color32::from_rgba_unmultiplied(255, 255, 255, 72);
+const GLASS_HIGHLIGHT: Color32 = Color32::from_rgba_unmultiplied(255, 255, 255, 58);
+
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 248, 255);
+const TEXT_SECONDARY: Color32 = Color32::from_rgb(168, 182, 204);
 
 const SETTINGS_FILE: &str = "99squad_settings.json";
 const LAUNCHER_VERSION: &str = "0.6 BETA";
@@ -303,46 +309,68 @@ impl VoiceAppsStore {
 
     fn render_header(&mut self, ctx: &egui::Context, now: f64) {
         egui::TopBottomPanel::top("header")
-            .exact_height(66.0)
+            .exact_height(76.0)
             .frame(
                 egui::Frame::none()
-                    .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                    .inner_margin(egui::Margin::symmetric(24.0, 12.0)),
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin {
+                        left: 18.0,
+                        right: 18.0,
+                        top: 14.0,
+                        bottom: 4.0,
+                    }),
             )
             .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let pulse = 0.75 + 0.25 * (now * 2.4).sin().abs() as f32;
-                    let dot_color = Color32::from_rgba_unmultiplied(
-                        ACCENT.r(),
-                        ACCENT.g(),
-                        ACCENT.b(),
-                        (pulse * 255.0) as u8,
-                    );
-                    let (dot_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot_rect.center(), 5.0, dot_color);
+                let resp = glass_frame(GLASS_PANEL, 18.0, GLASS_BORDER)
+                    .inner_margin(egui::Margin::symmetric(20.0, 10.0))
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            let pulse = 0.65 + 0.35 * (now * 2.2).sin().abs() as f32;
+                            let (dot_rect, _) = ui.allocate_exact_size(
+                                Vec2::new(14.0, 14.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().circle_filled(
+                                dot_rect.center(),
+                                7.0,
+                                Color32::from_rgba_unmultiplied(
+                                    ACCENT.r(),
+                                    ACCENT.g(),
+                                    ACCENT.b(),
+                                    (pulse * 75.0) as u8,
+                                ),
+                            );
+                            ui.painter().circle_filled(dot_rect.center(), 4.0, ACCENT);
 
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new("99SQUAD STUDIO")
-                            .size(19.0)
-                            .strong()
-                            .color(TEXT_PRIMARY),
-                    );
-                    ui.add_space(8.0);
-                    badge_pill(ui, LAUNCHER_VERSION, ACCENT);
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new("99SQUAD STUDIO")
+                                    .size(18.5)
+                                    .strong()
+                                    .color(TEXT_PRIMARY),
+                            );
+                            ui.add_space(8.0);
+                            glass_pill(ui, LAUNCHER_VERSION, ACCENT);
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if secondary_button(ui, "YouTube", Vec2::new(98.0, 32.0)).clicked() {
-                            let _ = open::that("https://www.youtube.com/@Ha1ne99");
-                        }
-                        ui.add_space(8.0);
-                        if secondary_button(ui, "Telegram", Vec2::new(104.0, 32.0)).clicked() {
-                            let _ = open::that("https://t.me/deveddevedsquad");
-                        }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if glass_button(ui, "YouTube", Vec2::new(98.0, 32.0)).clicked()
+                                    {
+                                        let _ = open::that("https://www.youtube.com/@Ha1ne99");
+                                    }
+                                    ui.add_space(8.0);
+                                    if glass_button(ui, "Telegram", Vec2::new(104.0, 32.0))
+                                        .clicked()
+                                    {
+                                        let _ = open::that("https://t.me/deveddevedsquad");
+                                    }
+                                },
+                            );
+                        });
                     });
-                });
+
+                paint_specular_top(ui, resp.response.rect, 18.0);
             });
     }
 
@@ -350,114 +378,146 @@ impl VoiceAppsStore {
         let installed_count = self.apps.iter().filter(|a| a.installed).count();
 
         egui::SidePanel::left("navigation")
-            .exact_width(236.0)
+            .exact_width(252.0)
             .resizable(false)
             .frame(
                 egui::Frame::none()
-                    .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                    .inner_margin(egui::Margin::symmetric(14.0, 20.0)),
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin {
+                        left: 18.0,
+                        right: 6.0,
+                        top: 10.0,
+                        bottom: 10.0,
+                    }),
             )
             .show(ctx, |ui| {
-                ui.label(
-                    RichText::new("НАВИГАЦИЯ")
-                        .size(11.0)
-                        .strong()
-                        .color(TEXT_SECONDARY),
-                );
-                ui.add_space(10.0);
+                let panel_resp = glass_frame(GLASS_PANEL, 20.0, GLASS_BORDER)
+                    .inner_margin(egui::Margin::same(16.0))
+                    .show(ui, |ui| {
+                        ui.set_min_height(ui.available_height());
 
-                let nav_items = [
-                    ("Каталог", View::Home, None),
-                    ("Установленные", View::Installed, Some(installed_count)),
-                    ("Настройки", View::Settings, None),
-                ];
+                        ui.label(
+                            RichText::new("НАВИГАЦИЯ")
+                                .size(11.0)
+                                .strong()
+                                .color(TEXT_SECONDARY),
+                        );
+                        ui.add_space(12.0);
 
-                for (label, target, count) in nav_items {
-                    let is_active = self.current_view == target;
-                    let active_anim = ctx.animate_bool_with_time(
-                        egui::Id::new(("nav_anim", label)),
-                        is_active,
-                        0.18,
-                    );
+                        let nav_items = [
+                            ("Каталог", View::Home, None),
+                            ("Установленные", View::Installed, Some(installed_count)),
+                            ("Настройки", View::Settings, None),
+                        ];
 
-                    let fill = if is_active {
-                        BG_SURFACE
-                    } else {
-                        Color32::from_rgba_unmultiplied(29, 34, 45, (active_anim * 120.0) as u8)
-                    };
-                    let color = if is_active { ACCENT } else { TEXT_PRIMARY };
+                        for (label, target, count) in nav_items {
+                            let is_active = self.current_view == target;
+                            let active_anim = ctx.animate_bool_with_time(
+                                egui::Id::new(("lg_nav", label)),
+                                is_active,
+                                0.2,
+                            );
 
-                    let frame_resp = egui::Frame::none()
-                        .fill(fill)
-                        .rounding(Rounding::same(10.0))
-                        .stroke(if is_active {
-                            Stroke::new(1.0, ACCENT_SOFT.linear_multiply(0.45))
-                        } else {
-                            Stroke::NONE
-                        })
-                        .inner_margin(egui::Margin::symmetric(12.0, 9.0))
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                if active_anim > 0.02 {
-                                    let (bar_rect, _) = ui.allocate_exact_size(
-                                        Vec2::new(4.0, 18.0 * active_anim),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().rect_filled(bar_rect, Rounding::same(2.0), ACCENT);
-                                    ui.add_space(4.0);
-                                }
+                            let fill = Color32::from_rgba_unmultiplied(
+                                255,
+                                255,
+                                255,
+                                (10.0 + active_anim * 22.0) as u8,
+                            );
+                            let border = if is_active {
+                                Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(
+                                        ACCENT.r(),
+                                        ACCENT.g(),
+                                        ACCENT.b(),
+                                        150,
+                                    ),
+                                )
+                            } else {
+                                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+                            };
+
+                            let item_resp = egui::Frame::none()
+                                .fill(fill)
+                                .rounding(Rounding::same(14.0))
+                                .stroke(border)
+                                .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        if active_anim > 0.02 {
+                                            let (bar, _) = ui.allocate_exact_size(
+                                                Vec2::new(4.0, 18.0 * active_anim),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().rect_filled(
+                                                bar,
+                                                Rounding::same(2.0),
+                                                ACCENT,
+                                            );
+                                            ui.add_space(4.0);
+                                        }
+                                        ui.label(
+                                            RichText::new(label).size(14.0).strong().color(
+                                                if is_active {
+                                                    TEXT_PRIMARY
+                                                } else {
+                                                    TEXT_SECONDARY
+                                                },
+                                            ),
+                                        );
+                                        if let Some(c) = count {
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    glass_pill(ui, &c.to_string(), ACCENT);
+                                                },
+                                            );
+                                        }
+                                    });
+                                });
+
+                            let click = ui.interact(
+                                item_resp.response.rect,
+                                egui::Id::new(("lg_nav_click", label)),
+                                egui::Sense::click(),
+                            );
+                            if click.hovered() {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if click.clicked() {
+                                self.switch_view(target, now);
+                            }
+                            ui.add_space(8.0);
+                        }
+
+                        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                            glass_frame(
+                                Color32::from_rgba_unmultiplied(16, 185, 129, 24),
+                                16.0,
+                                Color32::from_rgba_unmultiplied(52, 211, 153, 80),
+                            )
+                            .inner_margin(egui::Margin::same(14.0))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
                                 ui.label(
-                                    RichText::new(label).size(14.0).strong().color(color),
+                                    RichText::new("LIQUID GLASS UI")
+                                        .size(11.0)
+                                        .strong()
+                                        .color(ACCENT),
                                 );
-                                if let Some(c) = count {
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            badge_pill(ui, &c.to_string(), ACCENT);
-                                        },
-                                    );
-                                }
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new("Прямая загрузка с GitHub без подтверждений и лишних окон.")
+                                        .size(11.5)
+                                        .color(TEXT_SECONDARY),
+                                );
                             });
                         });
+                    });
 
-                    let interact = ui.interact(
-                        frame_resp.response.rect,
-                        egui::Id::new(("nav_click", label)),
-                        egui::Sense::click(),
-                    );
-                    if interact.hovered() {
-                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if interact.clicked() {
-                        self.switch_view(target, now);
-                    }
-                    ui.add_space(6.0);
-                }
-
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    egui::Frame::none()
-                        .fill(BG_CARD)
-                        .rounding(Rounding::same(12.0))
-                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                        .inner_margin(egui::Margin::same(14.0))
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.label(
-                                RichText::new("ПРЯМАЯ ЗАГРУЗКА")
-                                    .size(11.0)
-                                    .strong()
-                                    .color(ACCENT),
-                            );
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new("Вставьте прямую ссылку из GitHub в download_url — скачивание пойдёт без подтверждений.")
-                                    .size(11.5)
-                                    .color(TEXT_SECONDARY),
-                            );
-                        });
-                });
+                paint_specular_top(ui, panel_resp.response.rect, 20.0);
             });
     }
 
@@ -474,42 +534,58 @@ impl VoiceAppsStore {
         };
 
         egui::TopBottomPanel::bottom("status_bar")
-            .exact_height(38.0)
+            .exact_height(52.0)
             .frame(
                 egui::Frame::none()
-                    .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                    .inner_margin(egui::Margin::symmetric(20.0, 6.0)),
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin {
+                        left: 18.0,
+                        right: 18.0,
+                        top: 4.0,
+                        bottom: 12.0,
+                    }),
             )
             .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new(left_text).size(12.0).color(TEXT_SECONDARY));
+                let resp = glass_frame(GLASS_PANEL, 16.0, GLASS_BORDER)
+                    .inner_margin(egui::Margin::symmetric(18.0, 7.0))
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.label(RichText::new(left_text).size(12.0).color(TEXT_SECONDARY));
 
-                    if in_progress {
-                        ui.add_space(14.0);
-                        ui.add(
-                            egui::ProgressBar::new(progress)
-                                .desired_width(240.0)
-                                .show_percentage()
-                                .fill(ACCENT),
-                        );
-                    }
+                            if in_progress {
+                                ui.add_space(14.0);
+                                ui.add(
+                                    egui::ProgressBar::new(progress)
+                                        .desired_width(240.0)
+                                        .rounding(Rounding::same(99.0))
+                                        .show_percentage()
+                                        .fill(ACCENT),
+                                );
+                            }
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("99SQUAD STUDIO  •  {}", LAUNCHER_VERSION))
-                                .size(12.0)
-                                .color(TEXT_SECONDARY),
-                        );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "99SQUAD STUDIO  •  {}",
+                                            LAUNCHER_VERSION
+                                        ))
+                                        .size(12.0)
+                                        .color(TEXT_SECONDARY),
+                                    );
+                                },
+                            );
+                        });
                     });
-                });
+
+                paint_specular_top(ui, resp.response.rect, 16.0);
             });
     }
 
     fn render_home(&mut self, ui: &mut egui::Ui, anim_t: f32) -> Option<UiAction> {
         let mut action = None;
-        let y_slide = (1.0 - anim_t) * 14.0;
-        ui.add_space(y_slide);
+        ui.add_space((1.0 - anim_t) * 14.0);
 
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -528,31 +604,28 @@ impl VoiceAppsStore {
             });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                badge_pill(ui, &format!("{} ПРОГРАММ", self.apps.len()), ACCENT);
+                glass_pill(ui, &format!("{} ПРОГРАММ", self.apps.len()), ACCENT_CYAN);
             });
         });
 
         ui.add_space(16.0);
 
-        // Поиск + фильтры категорий
-        egui::Frame::none()
-            .fill(BG_CARD)
-            .rounding(Rounding::same(12.0))
-            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-            .inner_margin(egui::Margin::symmetric(14.0, 12.0))
+        // Стеклянная панель поиска и фильтров
+        let search_resp = glass_frame(GLASS_CARD, 18.0, GLASS_BORDER)
+            .inner_margin(egui::Margin::symmetric(16.0, 12.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Поиск")
                             .size(13.0)
                             .strong()
-                            .color(TEXT_SECONDARY),
+                            .color(ACCENT_CYAN),
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.search_query)
-                            .hint_text("Название, описание или категория...")
-                            .desired_width(ui.available_width() - 95.0)
+                            .hint_text("Введите название, описание или категорию...")
+                            .desired_width(ui.available_width() - 90.0)
                             .frame(false),
                     );
                     if !self.search_query.is_empty() && ui.small_button("Сброс").clicked() {
@@ -579,16 +652,16 @@ impl VoiceAppsStore {
                                 .size(12.5)
                                 .strong()
                                 .color(if active {
-                                    Color32::from_rgb(10, 15, 13)
+                                    Color32::from_rgb(8, 16, 14)
                                 } else {
                                     TEXT_SECONDARY
                                 }),
                         )
-                        .fill(if active { ACCENT } else { BG_SURFACE })
+                        .fill(if active { ACCENT } else { GLASS_SURFACE })
                         .stroke(if active {
                             Stroke::NONE
                         } else {
-                            Stroke::new(1.0, BORDER_SUBTLE)
+                            Stroke::new(1.0, GLASS_BORDER)
                         })
                         .rounding(Rounding::same(99.0))
                         .min_size(Vec2::new(0.0, 28.0));
@@ -603,6 +676,7 @@ impl VoiceAppsStore {
                     }
                 });
             });
+        paint_specular_top(ui, search_resp.response.rect, 18.0);
 
         ui.add_space(16.0);
 
@@ -688,7 +762,7 @@ impl VoiceAppsStore {
             });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if secondary_button(ui, "Открыть папку", Vec2::new(136.0, 34.0)).clicked() {
+                if glass_button(ui, "Открыть папку", Vec2::new(136.0, 34.0)).clicked() {
                     let _ = fs::create_dir_all(&self.settings.download_path);
                     let _ = open::that(&self.settings.download_path);
                 }
@@ -727,10 +801,7 @@ impl VoiceAppsStore {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for idx in installed_indices {
                 let app = &self.apps[idx];
-                egui::Frame::none()
-                    .fill(BG_CARD)
-                    .rounding(Rounding::same(12.0))
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                let card = glass_frame(GLASS_CARD, 18.0, GLASS_BORDER)
                     .inner_margin(egui::Margin::same(18.0))
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
@@ -745,7 +816,7 @@ impl VoiceAppsStore {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    badge_pill(ui, &format!("v{}", app.version), ACCENT);
+                                    glass_pill(ui, &format!("v{}", app.version), ACCENT);
                                 },
                             );
                         });
@@ -762,19 +833,20 @@ impl VoiceAppsStore {
 
                         ui.add_space(14.0);
                         ui.horizontal(|ui| {
-                            if primary_button(ui, "Запустить", Vec2::new(116.0, 34.0)).clicked() {
+                            if accent_button(ui, "Запустить", Vec2::new(116.0, 34.0)).clicked() {
                                 action = Some(UiAction::Run(idx));
                             }
                             ui.add_space(8.0);
-                            if secondary_button(ui, "Удалить", Vec2::new(100.0, 34.0)).clicked() {
+                            if glass_button(ui, "Удалить", Vec2::new(100.0, 34.0)).clicked() {
                                 action = Some(UiAction::Uninstall(idx));
                             }
                             ui.add_space(8.0);
-                            if secondary_button(ui, "Подробнее", Vec2::new(112.0, 34.0)).clicked() {
+                            if glass_button(ui, "Подробнее", Vec2::new(112.0, 34.0)).clicked() {
                                 action = Some(UiAction::OpenDetails(idx));
                             }
                         });
                     });
+                paint_specular_top(ui, card.response.rect, 18.0);
                 ui.add_space(12.0);
             }
         });
@@ -799,11 +871,8 @@ impl VoiceAppsStore {
         );
         ui.add_space(20.0);
 
-        egui::Frame::none()
-            .fill(BG_CARD)
-            .rounding(Rounding::same(12.0))
-            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-            .inner_margin(egui::Margin::same(20.0))
+        let card = glass_frame(GLASS_CARD, 20.0, GLASS_BORDER)
+            .inner_margin(egui::Margin::same(22.0))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
 
@@ -820,7 +889,7 @@ impl VoiceAppsStore {
                         egui::TextEdit::singleline(&mut self.settings.download_path)
                             .desired_width(ui.available_width() - 104.0),
                     );
-                    if secondary_button(ui, "Обзор", Vec2::new(92.0, 32.0)).clicked() {
+                    if glass_button(ui, "Обзор", Vec2::new(92.0, 32.0)).clicked() {
                         let mut dialog = rfd::FileDialog::new();
                         if Path::new(&self.settings.download_path).exists() {
                             dialog = dialog.set_directory(&self.settings.download_path);
@@ -848,7 +917,7 @@ impl VoiceAppsStore {
 
                 ui.add_space(20.0);
 
-                if primary_button(ui, "Сохранить настройки", Vec2::new(190.0, 36.0)).clicked() {
+                if accent_button(ui, "Сохранить настройки", Vec2::new(196.0, 36.0)).clicked() {
                     self.save_settings();
                     self.refresh_installation_status();
                     self.status_text = "Настройки сохранены".to_string();
@@ -858,6 +927,7 @@ impl VoiceAppsStore {
                     ));
                 }
             });
+        paint_specular_top(ui, card.response.rect, 20.0);
     }
 
     fn render_details_window(&mut self, ctx: &egui::Context) -> Option<UiAction> {
@@ -877,9 +947,9 @@ impl VoiceAppsStore {
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
                 egui::Frame::window(&ctx.style())
-                    .fill(BG_CARD)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                    .rounding(Rounding::same(14.0))
+                    .fill(Color32::from_rgba_unmultiplied(16, 22, 34, 235))
+                    .stroke(Stroke::new(1.0, GLASS_BORDER_BRIGHT))
+                    .rounding(Rounding::same(20.0))
                     .inner_margin(egui::Margin::same(22.0)),
             )
             .show(ctx, |ui| {
@@ -892,7 +962,7 @@ impl VoiceAppsStore {
                                 .color(TEXT_PRIMARY),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            badge_pill(
+                            glass_pill(
                                 ui,
                                 &format!("★ {:.1}  •  {}", app.rating, app.downloads),
                                 ACCENT,
@@ -918,11 +988,8 @@ impl VoiceAppsStore {
                             .color(TEXT_PRIMARY),
                     );
                     ui.add_space(6.0);
-                    egui::Frame::none()
-                        .fill(BG_SURFACE)
-                        .rounding(Rounding::same(10.0))
-                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                        .inner_margin(egui::Margin::same(12.0))
+                    glass_frame(GLASS_SURFACE, 14.0, GLASS_BORDER)
+                        .inner_margin(egui::Margin::same(14.0))
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.label(RichText::new(app.description).size(13.0).color(TEXT_PRIMARY));
@@ -963,21 +1030,20 @@ impl VoiceAppsStore {
                     ui.add_space(20.0);
                     ui.horizontal(|ui| {
                         if app.installed {
-                            if primary_button(ui, "Запустить", Vec2::new(130.0, 36.0)).clicked() {
+                            if accent_button(ui, "Запустить", Vec2::new(130.0, 36.0)).clicked() {
                                 action = Some(UiAction::Run(idx));
                             }
                             ui.add_space(8.0);
-                            if secondary_button(ui, "Удалить", Vec2::new(115.0, 36.0)).clicked() {
+                            if glass_button(ui, "Удалить", Vec2::new(115.0, 36.0)).clicked() {
                                 action = Some(UiAction::Uninstall(idx));
                             }
-                        } else if primary_button(ui, "Скачать", Vec2::new(130.0, 36.0)).clicked()
-                        {
+                        } else if accent_button(ui, "Скачать", Vec2::new(130.0, 36.0)).clicked() {
                             action = Some(UiAction::Install(idx));
                         }
 
                         if !app.download_url.is_empty() {
                             ui.add_space(8.0);
-                            if secondary_button(ui, "Ссылка", Vec2::new(100.0, 36.0)).clicked() {
+                            if glass_button(ui, "Ссылка", Vec2::new(100.0, 36.0)).clicked() {
                                 let _ = open::that(app.download_url);
                             }
                         }
@@ -1005,16 +1071,16 @@ impl VoiceAppsStore {
             .fixed_size([420.0, 140.0])
             .frame(
                 egui::Frame::window(&ctx.style())
-                    .fill(BG_CARD)
+                    .fill(Color32::from_rgba_unmultiplied(18, 24, 38, 240))
                     .stroke(Stroke::new(1.0, ACCENT))
-                    .rounding(Rounding::same(12.0))
+                    .rounding(Rounding::same(18.0))
                     .inner_margin(egui::Margin::same(18.0)),
             )
             .show(ctx, |ui| {
                 ui.label(RichText::new(message).size(14.0).color(TEXT_PRIMARY));
                 ui.add_space(18.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary_button(ui, "ОК", Vec2::new(90.0, 32.0)).clicked() {
+                    if accent_button(ui, "ОК", Vec2::new(90.0, 32.0)).clicked() {
                         keep_open = false;
                     }
                 });
@@ -1051,10 +1117,11 @@ impl eframe::App for VoiceAppsStore {
         }
         let anim_t = ((now - self.view_anim_start) / 0.24).clamp(0.0, 1.0) as f32;
         let eased_t = 1.0 - (1.0 - anim_t).powi(3);
-        if anim_t < 1.0 {
-            ctx.request_repaint();
-        }
 
+        // Плавная анимация живого фона
+        ctx.request_repaint();
+
+        paint_liquid_background(ctx, now);
         self.sync_download_events();
 
         self.render_header(ctx, now);
@@ -1066,8 +1133,13 @@ impl eframe::App for VoiceAppsStore {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(BG_APP)
-                    .inner_margin(egui::Margin::same(24.0)),
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin {
+                        left: 14.0,
+                        right: 18.0,
+                        top: 10.0,
+                        bottom: 10.0,
+                    }),
             )
             .show(ctx, |ui| match self.current_view {
                 View::Home => pending_action = self.render_home(ui, eased_t),
@@ -1091,6 +1163,71 @@ impl eframe::App for VoiceAppsStore {
     }
 }
 
+fn paint_liquid_background(ctx: &egui::Context, now: f64) {
+    let screen = ctx.screen_rect();
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    painter.rect_filled(screen, Rounding::ZERO, BG_DEEP);
+
+    let t = now as f32 * 0.35;
+    let w = screen.width();
+    let h = screen.height();
+
+    let orbs = [
+        (
+            Pos2::new(
+                screen.left() + w * (0.22 + 0.08 * t.sin()),
+                screen.top() + h * (0.25 + 0.07 * (t * 0.8).cos()),
+            ),
+            340.0,
+            ACCENT,
+        ),
+        (
+            Pos2::new(
+                screen.left() + w * (0.78 + 0.07 * (t * 0.9).cos()),
+                screen.top() + h * (0.30 + 0.08 * (t * 1.1).sin()),
+            ),
+            380.0,
+            ACCENT_CYAN,
+        ),
+        (
+            Pos2::new(
+                screen.left() + w * (0.52 + 0.09 * (t * 0.7).sin()),
+                screen.top() + h * (0.82 + 0.06 * (t * 0.6).cos()),
+            ),
+            420.0,
+            ACCENT_INDIGO,
+        ),
+    ];
+
+    for (center, radius, color) in orbs {
+        for layer in 0..5 {
+            let factor = 1.0 - (layer as f32 * 0.17);
+            let alpha = 10 + layer * 6;
+            painter.circle_filled(
+                center,
+                radius * factor,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha as u8),
+            );
+        }
+    }
+}
+
+fn glass_frame(fill: Color32, rounding: f32, border: Color32) -> egui::Frame {
+    egui::Frame::none()
+        .fill(fill)
+        .rounding(Rounding::same(rounding))
+        .stroke(Stroke::new(1.0, border))
+}
+
+fn paint_specular_top(ui: &egui::Ui, rect: Rect, inset: f32) {
+    let left = Pos2::new(rect.left() + inset, rect.top() + 1.0);
+    let right = Pos2::new(rect.right() - inset, rect.top() + 1.0);
+    if right.x > left.x {
+        ui.painter()
+            .line_segment([left, right], Stroke::new(1.0, GLASS_HIGHLIGHT));
+    }
+}
+
 fn render_app_card(
     ui: &mut egui::Ui,
     idx: usize,
@@ -1098,121 +1235,118 @@ fn render_app_card(
     anim_t: f32,
 ) -> Option<UiAction> {
     let mut action = None;
-    let card_id = egui::Id::new(("app_card", idx));
-    let hover_t = ui.ctx().animate_bool_with_time(card_id, false, 0.16);
+    let card_id = egui::Id::new(("lg_card", idx));
+    let hover_t = ui.ctx().animate_bool_with_time(card_id, false, 0.18);
 
-    let bg = if hover_t > 0.5 {
-        BG_CARD_HOVER
+    let bg = if hover_t > 0.4 {
+        GLASS_CARD_HOVER
     } else {
-        BG_CARD
+        GLASS_CARD
+    };
+    let border = if hover_t > 0.4 {
+        GLASS_BORDER_BRIGHT
+    } else {
+        GLASS_BORDER
     };
 
-    let mut frame = egui::Frame::none()
-        .fill(bg)
-        .rounding(Rounding::same(14.0))
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-        .inner_margin(egui::Margin::same(18.0));
-
-    // Лёгкий сдвиг карточки при появлении вкладки
     ui.add_space((1.0 - anim_t) * 6.0);
 
-    let resp = frame.show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+    let resp = glass_frame(bg, 20.0, border)
+        .inner_margin(egui::Margin::same(18.0))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
 
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(app.name)
-                    .size(17.5)
-                    .strong()
-                    .color(TEXT_PRIMARY),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                badge_pill(ui, &format!("★ {:.1}", app.rating), ACCENT);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(app.name)
+                        .size(17.5)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    glass_pill(ui, &format!("★ {:.1}", app.rating), ACCENT);
+                });
             });
-        });
 
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("{}  •  v{}  •  {}", app.category, app.version, app.size))
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{}  •  v{}  •  {}",
+                        app.category, app.version, app.size
+                    ))
                     .size(12.0)
                     .color(TEXT_SECONDARY),
-            );
-            if app.installed {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    badge_pill(ui, "УСТАНОВЛЕНО", ACCENT);
+                );
+                if app.installed {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        glass_pill(ui, "УСТАНОВЛЕНО", ACCENT);
+                    });
+                }
+            });
+
+            ui.add_space(12.0);
+
+            let short_desc = app.description.split("\n\n").next().unwrap_or(app.description);
+            glass_frame(GLASS_SURFACE, 14.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20))
+                .inner_margin(egui::Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.set_min_height(64.0);
+                    ui.label(RichText::new(short_desc).size(12.5).color(TEXT_PRIMARY));
                 });
-            }
-        });
 
-        ui.add_space(12.0);
+            ui.add_space(14.0);
 
-        let short_desc = app.description.split("\n\n").next().unwrap_or(app.description);
-        egui::Frame::none()
-            .fill(BG_SURFACE)
-            .rounding(Rounding::same(10.0))
-            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-            .inner_margin(egui::Margin::same(12.0))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.set_min_height(64.0);
-                ui.label(RichText::new(short_desc).size(12.5).color(TEXT_PRIMARY));
-            });
-
-        ui.add_space(14.0);
-
-        ui.horizontal(|ui| {
-            if app.installed {
-                if primary_button(ui, "Запустить", Vec2::new(112.0, 34.0)).clicked() {
-                    action = Some(UiAction::Run(idx));
+            ui.horizontal(|ui| {
+                if app.installed {
+                    if accent_button(ui, "Запустить", Vec2::new(112.0, 34.0)).clicked() {
+                        action = Some(UiAction::Run(idx));
+                    }
+                    ui.add_space(8.0);
+                    if glass_button(ui, "Удалить", Vec2::new(96.0, 34.0)).clicked() {
+                        action = Some(UiAction::Uninstall(idx));
+                    }
+                } else if accent_button(ui, "Скачать", Vec2::new(116.0, 34.0)).clicked() {
+                    action = Some(UiAction::Install(idx));
                 }
-                ui.add_space(8.0);
-                if secondary_button(ui, "Удалить", Vec2::new(96.0, 34.0)).clicked() {
-                    action = Some(UiAction::Uninstall(idx));
-                }
-            } else if primary_button(ui, "Скачать", Vec2::new(116.0, 34.0)).clicked() {
-                action = Some(UiAction::Install(idx));
-            }
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if secondary_button(ui, "Подробнее", Vec2::new(108.0, 34.0)).clicked() {
-                    action = Some(UiAction::OpenDetails(idx));
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if glass_button(ui, "Подробнее", Vec2::new(108.0, 34.0)).clicked() {
+                        action = Some(UiAction::OpenDetails(idx));
+                    }
+                });
             });
         });
-    });
+
+    paint_specular_top(ui, resp.response.rect, 20.0);
 
     let is_hovered = ui.rect_contains_pointer(resp.response.rect);
-    let _ = ui.ctx().animate_bool_with_time(card_id, is_hovered, 0.16);
-    if is_hovered {
-        resp.response
-            .clone()
-            .on_hover_cursor(egui::CursorIcon::Default);
-    }
+    let _ = ui.ctx().animate_bool_with_time(card_id, is_hovered, 0.18);
 
     action
 }
 
-fn badge_pill(ui: &mut egui::Ui, text: &str, color: Color32) {
+fn glass_pill(ui: &mut egui::Ui, text: &str, color: Color32) {
     egui::Frame::none()
-        .fill(BG_SURFACE)
+        .fill(GLASS_SURFACE)
         .rounding(Rounding::same(99.0))
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0, GLASS_BORDER))
         .inner_margin(egui::Margin::symmetric(10.0, 3.0))
         .show(ui, |ui| {
             ui.label(RichText::new(text).size(11.0).strong().color(color));
         });
 }
 
-fn primary_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
+fn accent_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
     let btn = egui::Button::new(
         RichText::new(text)
             .size(13.0)
             .strong()
-            .color(Color32::from_rgb(10, 15, 13)),
+            .color(Color32::from_rgb(7, 18, 14)),
     )
     .fill(ACCENT)
-    .rounding(Rounding::same(9.0))
+    .rounding(Rounding::same(99.0))
     .min_size(min_size);
 
     let resp = ui.add(btn);
@@ -1222,11 +1356,11 @@ fn primary_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Respon
     resp
 }
 
-fn secondary_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
+fn glass_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
     let btn = egui::Button::new(RichText::new(text).size(13.0).color(TEXT_PRIMARY))
-        .fill(BG_SURFACE)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-        .rounding(Rounding::same(9.0))
+        .fill(GLASS_SURFACE)
+        .stroke(Stroke::new(1.0, GLASS_BORDER))
+        .rounding(Rounding::same(99.0))
         .min_size(min_size);
 
     let resp = ui.add(btn);
@@ -1336,15 +1470,15 @@ fn configure_fonts(ctx: &egui::Context) {
 
 fn configure_visuals(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = BG_APP;
-    visuals.window_fill = BG_CARD;
-    visuals.extreme_bg_color = BG_SURFACE;
-    visuals.widgets.inactive.bg_fill = BG_SURFACE;
-    visuals.widgets.inactive.rounding = Rounding::same(9.0);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(38, 45, 58);
-    visuals.widgets.hovered.rounding = Rounding::same(9.0);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(48, 56, 72);
-    visuals.widgets.active.rounding = Rounding::same(9.0);
+    visuals.panel_fill = Color32::TRANSPARENT;
+    visuals.window_fill = Color32::from_rgba_unmultiplied(18, 24, 38, 235);
+    visuals.extreme_bg_color = Color32::from_rgba_unmultiplied(255, 255, 255, 16);
+    visuals.widgets.inactive.bg_fill = GLASS_SURFACE;
+    visuals.widgets.inactive.rounding = Rounding::same(12.0);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 28);
+    visuals.widgets.hovered.rounding = Rounding::same(12.0);
+    visuals.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 40);
+    visuals.widgets.active.rounding = Rounding::same(12.0);
     visuals.selection.bg_fill = ACCENT;
     visuals.selection.stroke = Stroke::new(1.0, Color32::BLACK);
     ctx.set_visuals(visuals);
