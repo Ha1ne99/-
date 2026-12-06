@@ -7,12 +7,13 @@ use egui::{
 };
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+use zip::ZipArchive;
 
 // Палитра: Obsidian Monochrome + чистые акценты
 const BG_CANVAS: Color32 = Color32::from_rgb(9, 9, 12);
@@ -63,6 +64,7 @@ enum IconKind {
 
 #[derive(Debug, Clone)]
 struct AppInfo {
+    id: &'static str,
     name: &'static str,
     tagline: &'static str,
     version: &'static str,
@@ -180,14 +182,10 @@ impl StudioLauncher {
         }
     }
 
-    fn app_file_path(&self, file_name: &str) -> PathBuf {
-        PathBuf::from(&self.settings.download_path).join(file_name)
-    }
-
     fn refresh_installation_status(&mut self) {
+        let root = PathBuf::from(&self.settings.download_path);
         for app in &mut self.apps {
-            let path = PathBuf::from(&self.settings.download_path).join(app.file_name);
-            app.installed = path.exists();
+            app.installed = find_installed_exe(&root, app.id, app.file_name).is_some();
         }
     }
 
@@ -211,10 +209,11 @@ impl StudioLauncher {
             return;
         }
 
+        let app_id = self.apps[idx].id.to_string();
         let app_name = self.apps[idx].name.to_string();
+        let file_name = self.apps[idx].file_name.to_string();
         let url = self.apps[idx].download_url.trim().to_string();
         let download_dir = PathBuf::from(&self.settings.download_path);
-        let final_path = download_dir.join(self.apps[idx].file_name);
 
         if url.is_empty() || (!url.starts_with("https://") && !url.starts_with("http://")) {
             self.show_toast(
@@ -250,26 +249,34 @@ impl StudioLauncher {
         let repaint_ctx = ctx.clone();
 
         thread::spawn(move || {
-            let result = download_direct_url(&url, &final_path, &shared_state, &repaint_ctx);
+            let result = download_and_install(
+                &url,
+                &download_dir,
+                &app_id,
+                &file_name,
+                &shared_state,
+                &repaint_ctx,
+            );
 
             let mut state = shared_state.lock().unwrap();
             state.in_progress = false;
             state.app_idx = None;
             match result {
-                Ok(()) => {
+                Ok(was_archive) => {
                     state.progress = 1.0;
                     state.status = "Готово".to_string();
-                    state.finished_event = Some((
-                        "Установка завершена".to_string(),
-                        format!("{} готов к запуску", app_name),
-                        false,
-                    ));
+                    let msg = if was_archive {
+                        format!("{} скачан и распакован", app_name)
+                    } else {
+                        format!("{} готов к запуску", app_name)
+                    };
+                    state.finished_event = Some(("Установка завершена".to_string(), msg, false));
                 }
                 Err(err) => {
                     state.progress = 0.0;
                     state.status = "Ошибка".to_string();
                     state.finished_event = Some((
-                        "Ошибка загрузки".to_string(),
+                        "Ошибка установки".to_string(),
                         format!("{}: {}", app_name, err),
                         true,
                     ));
@@ -280,23 +287,25 @@ impl StudioLauncher {
     }
 
     fn run_app(&mut self, idx: usize, now: f64) {
+        let app_id = self.apps[idx].id;
         let app_name = self.apps[idx].name;
         let file_name = self.apps[idx].file_name;
         let accent = self.apps[idx].accent;
-        let file_path = self.app_file_path(file_name);
+        let root = PathBuf::from(&self.settings.download_path);
 
-        if !file_path.exists() {
+        let Some(exe_path) = find_installed_exe(&root, app_id, file_name) else {
             self.refresh_installation_status();
             self.show_toast(
                 "Файл не найден",
-                format!("{} отсутствует на диске", file_name),
+                format!("Исполняемый файл {} отсутствует на диске", file_name),
                 RED_ERR,
                 now,
             );
             return;
-        }
+        };
 
-        match Command::new(&file_path).spawn() {
+        let work_dir = exe_path.parent().unwrap_or(&root);
+        match Command::new(&exe_path).current_dir(work_dir).spawn() {
             Ok(_) => {
                 self.show_toast("Запущено", format!("Открывается {}", app_name), accent, now);
             }
@@ -307,28 +316,46 @@ impl StudioLauncher {
     }
 
     fn uninstall_app(&mut self, idx: usize, now: f64) {
+        let app_id = self.apps[idx].id;
         let app_name = self.apps[idx].name;
-        let file_path = self.app_file_path(self.apps[idx].file_name);
+        let file_name = self.apps[idx].file_name;
+        let root = PathBuf::from(&self.settings.download_path);
 
-        if !file_path.exists() {
+        let app_dir = root.join(app_id);
+        let direct_file = root.join(file_name);
+        let mut removed_anything = false;
+        let mut last_err: Option<String> = None;
+
+        if app_dir.exists() {
+            match fs::remove_dir_all(&app_dir) {
+                Ok(_) => removed_anything = true,
+                Err(e) => last_err = Some(e.to_string()),
+            }
+        }
+
+        if direct_file.exists() {
+            match fs::remove_file(&direct_file) {
+                Ok(_) => removed_anything = true,
+                Err(e) => last_err = Some(e.to_string()),
+            }
+        }
+
+        if let Some(err) = last_err {
             self.refresh_installation_status();
-            self.show_toast("Уже удалено", "Файл приложения не найден", TEXT_SECONDARY, now);
+            self.show_toast("Ошибка удаления", err, RED_ERR, now);
             return;
         }
 
-        match fs::remove_file(&file_path) {
-            Ok(_) => {
-                self.apps[idx].installed = false;
-                self.show_toast(
-                    "Удалено",
-                    format!("{} удалён с диска", app_name),
-                    TEXT_SECONDARY,
-                    now,
-                );
-            }
-            Err(err) => {
-                self.show_toast("Ошибка удаления", err.to_string(), RED_ERR, now);
-            }
+        self.refresh_installation_status();
+        if removed_anything {
+            self.show_toast(
+                "Удалено",
+                format!("{} удалён с диска", app_name),
+                TEXT_SECONDARY,
+                now,
+            );
+        } else {
+            self.show_toast("Уже удалено", "Файлы приложения не найдены", TEXT_SECONDARY, now);
         }
     }
 
@@ -889,7 +916,7 @@ impl StudioLauncher {
                                 ui.add_space(8.0);
                                 ui.label(
                                     RichText::new(
-                                        "Сюда будут сохраняться скачанные .exe файлы из каталога",
+                                        "Сюда сохраняются .exe файлы и распакованные ZIP-архивы из каталога",
                                     )
                                     .size(13.0)
                                     .color(TEXT_SECONDARY),
@@ -1247,6 +1274,12 @@ impl StudioLauncher {
         };
 
         if in_progress {
+            let stage = if status.starts_with("Распаковка") {
+                "Распаковка"
+            } else {
+                "Загрузка"
+            };
+
             Area::new(Id::new("download_hud"))
                 .order(Order::Foreground)
                 .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -20.0))
@@ -1260,7 +1293,7 @@ impl StudioLauncher {
                             ui.set_width(360.0);
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(format!("Загрузка: {}", app_name))
+                                    RichText::new(format!("{}: {}", stage, app_name))
                                         .size(13.0)
                                         .strong()
                                         .color(TEXT_PRIMARY),
@@ -1569,9 +1602,14 @@ fn render_bento_card(
             ui.add_space(12.0);
 
             if is_downloading_this {
+                let stage_label = if dl.3.starts_with("Распаковка") {
+                    "Распаковка..."
+                } else {
+                    "Скачивание..."
+                };
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Скачивание...")
+                        RichText::new(stage_label)
                             .size(12.5)
                             .strong()
                             .color(app.accent),
@@ -1860,12 +1898,150 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
-fn download_direct_url(
-    url: &str,
-    final_path: &Path,
+fn find_installed_exe(download_root: &Path, app_id: &str, file_name: &str) -> Option<PathBuf> {
+    let direct = download_root.join(file_name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+
+    let app_dir = download_root.join(app_id);
+    if app_dir.is_dir() {
+        if let Some(exact) = find_file_recursive(&app_dir, file_name, 4) {
+            return Some(exact);
+        }
+        if let Some(any_exe) = find_any_exe_recursive(&app_dir, 4) {
+            return Some(any_exe);
+        }
+    }
+
+    None
+}
+
+fn find_file_recursive(dir: &Path, target_name: &str, depth: usize) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    let mut subdirs = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if name.eq_ignore_ascii_case(target_name) {
+                    return Some(path);
+                }
+            }
+        } else if path.is_dir() {
+            subdirs.push(path);
+        }
+    }
+
+    for sub in subdirs {
+        if let Some(found) = find_file_recursive(&sub, target_name, depth - 1) {
+            return Some(found);
+        }
+    }
+
+    None
+}
+
+fn find_any_exe_recursive(dir: &Path, depth: usize) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    let mut subdirs = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                if ext.eq_ignore_ascii_case("exe") {
+                    return Some(path);
+                }
+            }
+        } else if path.is_dir() {
+            subdirs.push(path);
+        }
+    }
+
+    for sub in subdirs {
+        if let Some(found) = find_any_exe_recursive(&sub, depth - 1) {
+            return Some(found);
+        }
+    }
+
+    None
+}
+
+fn is_zip_file(path: &Path) -> bool {
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    if f.read_exact(&mut magic).is_err() {
+        return false;
+    }
+    magic == [0x50, 0x4B, 0x03, 0x04] || magic == [0x50, 0x4B, 0x05, 0x06]
+}
+
+fn extract_zip(
+    archive_path: &Path,
+    extract_dir: &Path,
     shared_state: &Arc<Mutex<DownloadState>>,
     ctx: &egui::Context,
 ) -> Result<(), String> {
+    let file = File::open(archive_path).map_err(|e| e.to_string())?;
+    let mut archive =
+        ZipArchive::new(file).map_err(|e| format!("Не удалось открыть ZIP-архив: {}", e))?;
+    let total = archive.len();
+
+    if extract_dir.exists() {
+        let _ = fs::remove_dir_all(extract_dir);
+    }
+    fs::create_dir_all(extract_dir).map_err(|e| e.to_string())?;
+
+    for i in 0..total {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel_path) = entry.enclosed_name() else {
+            continue;
+        };
+        let out_path = extract_dir.join(rel_path);
+
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut outfile = File::create(&out_path).map_err(|e| e.to_string())?;
+            io::copy(&mut entry, &mut outfile).map_err(|e| e.to_string())?;
+        }
+
+        {
+            let mut state = shared_state.lock().unwrap();
+            state.progress = if total > 0 {
+                (i + 1) as f32 / total as f32
+            } else {
+                1.0
+            };
+            state.status = format!("Распаковка: {} / {}", i + 1, total);
+        }
+        ctx.request_repaint();
+    }
+
+    Ok(())
+}
+
+fn download_and_install(
+    url: &str,
+    download_dir: &Path,
+    app_id: &str,
+    file_name: &str,
+    shared_state: &Arc<Mutex<DownloadState>>,
+    ctx: &egui::Context,
+) -> Result<bool, String> {
     let client = reqwest::blocking::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
         .build()
@@ -1878,41 +2054,63 @@ fn download_direct_url(
     }
 
     let total_size = response.content_length().unwrap_or(0);
-    let temp_path = final_path.with_extension("part");
-    let mut file = File::create(&temp_path).map_err(|e| e.to_string())?;
+    let temp_path = download_dir.join(format!("{}.part", app_id));
 
-    let mut downloaded: u64 = 0;
-    let mut buffer = [0u8; 65536];
+    let download_result = (|| -> Result<(), String> {
+        let mut file = File::create(&temp_path).map_err(|e| e.to_string())?;
+        let mut downloaded: u64 = 0;
+        let mut buffer = [0u8; 65536];
 
-    loop {
-        let bytes_read = response.read(&mut buffer).map_err(|e| e.to_string())?;
-        if bytes_read == 0 {
-            break;
+        loop {
+            let bytes_read = response.read(&mut buffer).map_err(|e| e.to_string())?;
+            if bytes_read == 0 {
+                break;
+            }
+            file.write_all(&buffer[..bytes_read])
+                .map_err(|e| e.to_string())?;
+            downloaded += bytes_read as u64;
+
+            let mut state = shared_state.lock().unwrap();
+            if total_size > 0 {
+                state.progress = (downloaded as f32 / total_size as f32).clamp(0.0, 1.0);
+                state.status = format!(
+                    "{:.1} / {:.1} МБ",
+                    downloaded as f64 / 1_048_576.0,
+                    total_size as f64 / 1_048_576.0
+                );
+            } else {
+                state.status = format!("{:.1} МБ", downloaded as f64 / 1_048_576.0);
+            }
+            drop(state);
+            ctx.request_repaint();
         }
-        file.write_all(&buffer[..bytes_read])
-            .map_err(|e| e.to_string())?;
-        downloaded += bytes_read as u64;
+        Ok(())
+    })();
 
-        let mut state = shared_state.lock().unwrap();
-        if total_size > 0 {
-            state.progress = (downloaded as f32 / total_size as f32).clamp(0.0, 1.0);
-            state.status = format!(
-                "{:.1} / {:.1} МБ",
-                downloaded as f64 / 1_048_576.0,
-                total_size as f64 / 1_048_576.0
-            );
-        } else {
-            state.status = format!("{:.1} МБ", downloaded as f64 / 1_048_576.0);
-        }
-        drop(state);
-        ctx.request_repaint();
+    if let Err(err) = download_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(err);
     }
 
-    drop(file);
-    let _ = fs::remove_file(final_path);
-    fs::rename(&temp_path, final_path).map_err(|e| e.to_string())?;
+    let url_looks_zip = url
+        .split('?')
+        .next()
+        .unwrap_or(url)
+        .to_lowercase()
+        .ends_with(".zip");
 
-    Ok(())
+    if is_zip_file(&temp_path) || url_looks_zip {
+        let extract_dir = download_dir.join(app_id);
+        let extract_res = extract_zip(&temp_path, &extract_dir, shared_state, ctx);
+        let _ = fs::remove_file(&temp_path);
+        extract_res?;
+        Ok(true)
+    } else {
+        let final_path = download_dir.join(file_name);
+        let _ = fs::remove_file(&final_path);
+        fs::rename(&temp_path, &final_path).map_err(|e| e.to_string())?;
+        Ok(false)
+    }
 }
 
 fn load_settings() -> Settings {
@@ -1972,6 +2170,7 @@ fn configure_visuals(ctx: &egui::Context) {
 fn build_apps_data() -> Vec<AppInfo> {
     vec![
         AppInfo {
+            id: "auto_clicker",
             name: "Авто Кликер",
             tagline: "Гибкая автоматизация кликов, сценарии, горячие клавиши и фоновый режим для игр и рабочих задач.",
             version: "1.2.0",
@@ -1999,12 +2198,13 @@ fn build_apps_data() -> Vec<AppInfo> {
                 "50MB свободного места",
             ],
             file_name: "auto_clicker.exe",
-            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/auto_clicker.exe",
+            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/auto_clicker.zip",
             accent: Color32::from_rgb(16, 185, 129),
             icon: IconKind::Clicker,
             installed: false,
         },
         AppInfo {
+            id: "voice_typing",
             name: "Голосовой Ввод",
             tagline: "Нейросетевое преобразование речи в текст с точностью 98.7%, автопунктуацией и шумоподавлением.",
             version: "2.1.0",
@@ -2034,12 +2234,13 @@ fn build_apps_data() -> Vec<AppInfo> {
                 "Интернет-соединение",
             ],
             file_name: "voice_typing.exe",
-            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/voice_typing.exe",
+            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/voice_typing.zip",
             accent: Color32::from_rgb(56, 189, 248),
             icon: IconKind::Voice,
             installed: false,
         },
         AppInfo {
+            id: "sergey_assistant",
             name: "Помощник Сергей",
             tagline: "Голосовой ассистент с интеграцией 150+ игр, управлением медиа, планировщиком и системными командами.",
             version: "3.5.0",
@@ -2069,12 +2270,13 @@ fn build_apps_data() -> Vec<AppInfo> {
                 "Стабильный интернет",
             ],
             file_name: "sergey_assistant.exe",
-            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/sergey_assistant.exe",
+            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/sergey_assistant.zip",
             accent: Color32::from_rgb(245, 158, 11),
             icon: IconKind::Bolt,
             installed: false,
         },
         AppInfo {
+            id: "dexter_assistant",
             name: "Помощник Декстер",
             tagline: "Флагманская система голосового управления: 500+ приложений, умный дом IoT и глубокий контекст.",
             version: "4.2.0",
@@ -2106,7 +2308,7 @@ fn build_apps_data() -> Vec<AppInfo> {
                 "Высокоскоростной интернет",
             ],
             file_name: "dexter_assistant.exe",
-            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/dexter_assistant.exe",
+            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/dexter_assistant.zip",
             accent: Color32::from_rgb(168, 85, 247),
             icon: IconKind::Core,
             installed: false,
