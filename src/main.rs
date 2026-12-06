@@ -34,6 +34,7 @@ const CTA_WHITE_HOVER: Color32 = Color32::from_rgb(226, 232, 240);
 const CTA_TEXT_DARK: Color32 = Color32::from_rgb(9, 9, 12);
 
 const GREEN_OK: Color32 = Color32::from_rgb(16, 185, 129);
+const AMBER_BETA: Color32 = Color32::from_rgb(245, 158, 11);
 const RED_ERR: Color32 = Color32::from_rgb(239, 68, 68);
 
 const SETTINGS_FILE: &str = "99squad_settings.json";
@@ -57,8 +58,7 @@ impl Default for Settings {
 #[derive(Debug, Clone, Copy)]
 enum IconKind {
     Clicker,
-    Voice,
-    Bolt,
+    Sound,
     Core,
 }
 
@@ -81,6 +81,7 @@ struct AppInfo {
     download_url: &'static str,
     accent: Color32,
     icon: IconKind,
+    beta_only: bool,
     installed: bool,
 }
 
@@ -114,6 +115,7 @@ enum UiAction {
     Run(usize),
     Uninstall(usize),
     OpenDetails(usize),
+    BetaNotice(usize),
 }
 
 struct StudioLauncher {
@@ -185,11 +187,26 @@ impl StudioLauncher {
     fn refresh_installation_status(&mut self) {
         let root = PathBuf::from(&self.settings.download_path);
         for app in &mut self.apps {
-            app.installed = find_installed_exe(&root, app.id, app.file_name).is_some();
+            if app.beta_only {
+                app.installed = false;
+            } else {
+                app.installed = find_installed_exe(&root, app.id, app.file_name).is_some();
+            }
         }
     }
 
     fn start_install(&mut self, idx: usize, ctx: &egui::Context, now: f64) {
+        if self.apps[idx].beta_only {
+            let name = self.apps[idx].name;
+            self.show_toast(
+                "Бета-версия",
+                format!("{} пока недоступен для скачивания", name),
+                AMBER_BETA,
+                now,
+            );
+            return;
+        }
+
         let busy_app = {
             let state = self.download_state.lock().unwrap();
             if state.in_progress {
@@ -203,7 +220,7 @@ impl StudioLauncher {
             self.show_toast(
                 "Загрузка уже идёт",
                 format!("Дождитесь завершения «{}»", name),
-                Color32::from_rgb(245, 158, 11),
+                AMBER_BETA,
                 now,
             );
             return;
@@ -367,6 +384,15 @@ impl StudioLauncher {
             UiAction::OpenDetails(idx) => {
                 self.details_app_idx = Some(idx);
                 self.modal_anim_start = now;
+            }
+            UiAction::BetaNotice(idx) => {
+                let name = self.apps[idx].name;
+                self.show_toast(
+                    "Бета-версия",
+                    format!("{} находится в закрытом тестировании", name),
+                    AMBER_BETA,
+                    now,
+                );
             }
         }
     }
@@ -545,6 +571,11 @@ impl StudioLauncher {
             (s.in_progress, s.app_idx, s.progress, s.status.clone())
         };
 
+        let hero_idx = self
+            .apps
+            .iter()
+            .position(|a| a.id == "dexter_assistant");
+
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -557,20 +588,23 @@ impl StudioLauncher {
                     .inner_margin(Margin::symmetric(side_pad, 0.0))
                     .show(ui, |ui| {
                         if self.search_query.trim().is_empty() && self.selected_category == "Все" {
-                            if let Some(a) = render_hero_banner(ui, 3, &self.apps[3], &dl_snapshot)
-                            {
-                                action = Some(a);
+                            if let Some(h_idx) = hero_idx {
+                                if let Some(a) =
+                                    render_hero_banner(ui, h_idx, &self.apps[h_idx], &dl_snapshot)
+                                {
+                                    action = Some(a);
+                                }
+                                ui.add_space(22.0);
                             }
-                            ui.add_space(22.0);
                         }
 
                         // Панель фильтров и поиска
                         ui.horizontal(|ui| {
                             let categories = [
                                 "Все",
-                                "Автоматизация",
-                                "Голосовой ввод",
                                 "Голосовые помощники",
+                                "Автоматизация",
+                                "Аудио",
                             ];
 
                             for cat in categories {
@@ -1107,21 +1141,29 @@ impl StudioLauncher {
                                             .color(TEXT_PRIMARY),
                                     );
                                     ui.add_space(8.0);
-                                    tag_badge(ui, &format!("v{}", app.version), app.accent);
+                                    if app.beta_only {
+                                        tag_badge(ui, "БЕТА-ВЕРСИЯ", AMBER_BETA);
+                                    } else {
+                                        tag_badge(ui, &format!("v{}", app.version), app.accent);
+                                    }
                                 });
                                 ui.add_space(3.0);
-                                ui.label(
-                                    RichText::new(format!(
+                                let meta = if app.beta_only {
+                                    format!(
+                                        "{}  •  {}  •  {}",
+                                        app.category, app.version, app.price
+                                    )
+                                } else {
+                                    format!(
                                         "{}  •  ★ {:.1}  •  {} загрузок  •  {}  •  {}",
                                         app.category,
                                         app.rating,
                                         app.downloads,
                                         app.size,
                                         app.price
-                                    ))
-                                    .size(12.5)
-                                    .color(TEXT_SECONDARY),
-                                );
+                                    )
+                                };
+                                ui.label(RichText::new(meta).size(12.5).color(TEXT_SECONDARY));
                             });
 
                             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -1221,7 +1263,13 @@ impl StudioLauncher {
 
                         ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                             ui.horizontal(|ui| {
-                                if app.installed {
+                                if app.beta_only {
+                                    if beta_pill(ui, "Бета-версия", Vec2::new(146.0, 38.0))
+                                        .clicked()
+                                    {
+                                        action = Some(UiAction::BetaNotice(idx));
+                                    }
+                                } else if app.installed {
                                     if primary_pill(ui, "Запустить", Vec2::new(132.0, 38.0))
                                         .clicked()
                                     {
@@ -1242,7 +1290,8 @@ impl StudioLauncher {
                                 }
 
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if !app.download_url.is_empty()
+                                    if !app.beta_only
+                                        && !app.download_url.is_empty()
                                         && secondary_pill(
                                             ui,
                                             "Прямая ссылка",
@@ -1486,7 +1535,11 @@ fn render_hero_banner(
                         });
                     } else {
                         ui.horizontal(|ui| {
-                            if app.installed {
+                            if app.beta_only {
+                                if beta_pill(ui, "Бета-версия", Vec2::new(138.0, 38.0)).clicked() {
+                                    action = Some(UiAction::BetaNotice(idx));
+                                }
+                            } else if app.installed {
                                 if primary_pill(ui, "Запустить", Vec2::new(132.0, 38.0)).clicked() {
                                     action = Some(UiAction::Run(idx));
                                 }
@@ -1573,7 +1626,10 @@ fn render_bento_card(
                                 .strong()
                                 .color(TEXT_PRIMARY),
                         );
-                        if app.installed {
+                        if app.beta_only {
+                            ui.add_space(6.0);
+                            tag_badge(ui, "BETA", AMBER_BETA);
+                        } else if app.installed {
                             ui.add_space(6.0);
                             tag_badge(ui, "Установлено", GREEN_OK);
                         }
@@ -1587,7 +1643,11 @@ fn render_bento_card(
                 });
 
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    tag_badge(ui, &format!("★ {:.1}", app.rating), TEXT_SECONDARY);
+                    if app.beta_only {
+                        tag_badge(ui, "Скоро", TEXT_SECONDARY);
+                    } else {
+                        tag_badge(ui, &format!("★ {:.1}", app.rating), TEXT_SECONDARY);
+                    }
                 });
             });
 
@@ -1622,14 +1682,19 @@ fn render_bento_card(
                 paint_progress_bar(ui, dl.2, app.accent, 6.0);
             } else {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{}  •  {}", app.size, app.downloads))
-                            .size(12.0)
-                            .color(TEXT_MUTED),
-                    );
+                    let footer_meta = if app.beta_only {
+                        "В разработке".to_string()
+                    } else {
+                        format!("{}  •  {}", app.size, app.downloads)
+                    };
+                    ui.label(RichText::new(footer_meta).size(12.0).color(TEXT_MUTED));
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if app.installed {
+                        if app.beta_only {
+                            if beta_pill(ui, "Бета-версия", Vec2::new(112.0, 32.0)).clicked() {
+                                action = Some(UiAction::BetaNotice(idx));
+                            }
+                        } else if app.installed {
                             if primary_pill(ui, "Запустить", Vec2::new(102.0, 32.0)).clicked() {
                                 action = Some(UiAction::Run(idx));
                             }
@@ -1700,7 +1765,7 @@ fn paint_app_icon(ui: &mut egui::Ui, kind: IconKind, accent: Color32, size: f32)
                 stroke,
             );
         }
-        IconKind::Voice => {
+        IconKind::Sound => {
             let heights = [0.45, 0.95, 1.35, 0.85, 0.5];
             let bar_w = (size * 0.065).max(2.6);
             let gap = bar_w * 1.85;
@@ -1711,20 +1776,6 @@ fn paint_app_icon(ui: &mut egui::Ui, kind: IconKind, accent: Color32, size: f32)
                 let r = Rect::from_center_size(Pos2::new(x, c.y), Vec2::new(bar_w, half_h * 2.0));
                 p.rect_filled(r, Rounding::same(bar_w * 0.5), accent);
             }
-        }
-        IconKind::Bolt => {
-            let p1 = Pos2::new(c.x + s * 0.15, c.y - s * 1.05);
-            let p2 = Pos2::new(c.x - s * 0.65, c.y + s * 0.05);
-            let p3 = Pos2::new(c.x + s * 0.08, c.y + s * 0.05);
-            let p4 = Pos2::new(c.x - s * 0.18, c.y + s * 1.05);
-            let p5 = Pos2::new(c.x + s * 0.68, c.y - s * 0.12);
-            let p6 = Pos2::new(c.x - s * 0.02, c.y - s * 0.12);
-            p.line_segment([p1, p2], stroke);
-            p.line_segment([p2, p3], stroke);
-            p.line_segment([p3, p4], stroke);
-            p.line_segment([p4, p5], stroke);
-            p.line_segment([p5, p6], stroke);
-            p.line_segment([p6, p1], stroke);
         }
         IconKind::Core => {
             let top = Pos2::new(c.x, c.y - s * 1.05);
@@ -1856,6 +1907,23 @@ fn secondary_pill(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Respon
     resp
 }
 
+fn beta_pill(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(text).size(12.5).strong().color(AMBER_BETA))
+        .fill(Color32::from_rgba_unmultiplied(245, 158, 11, 20))
+        .stroke(Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(245, 158, 11, 85),
+        ))
+        .rounding(Rounding::same(99.0))
+        .min_size(min_size);
+
+    let resp = ui.add(btn);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp
+}
+
 fn pill_ghost_button(ui: &mut egui::Ui, text: &str, min_size: Vec2) -> egui::Response {
     let btn = egui::Button::new(RichText::new(text).size(12.0).color(TEXT_SECONDARY))
         .fill(BG_CARD)
@@ -1899,6 +1967,10 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 fn find_installed_exe(download_root: &Path, app_id: &str, file_name: &str) -> Option<PathBuf> {
+    if file_name.is_empty() {
+        return None;
+    }
+
     let direct = download_root.join(file_name);
     if direct.is_file() {
         return Some(direct);
@@ -2170,112 +2242,6 @@ fn configure_visuals(ctx: &egui::Context) {
 fn build_apps_data() -> Vec<AppInfo> {
     vec![
         AppInfo {
-            id: "auto_clicker",
-            name: "Авто Кликер",
-            tagline: "Гибкая автоматизация кликов, сценарии, горячие клавиши и фоновый режим для игр и рабочих задач.",
-            version: "1.2.0",
-            description: "Автоматический кликер для профессионального использования. Мощный инструмент для автоматизации любых задач, требующих повторяющихся кликов. Идеальное решение для геймеров, тестировщиков программного обеспечения и всех, кто хочет оптимизировать свою работу за компьютером.\n\nОсновные возможности:\n• Интеллектуальное распознавание элементов интерфейса\n• Запись и воспроизведение сложных сценариев кликов\n• Работа в фоновом режиме без вмешательства в пользовательский опыт\n• Поддержка всех популярных игр и приложений",
-            category: "Автоматизация",
-            rating: 4.8,
-            downloads: "28K+",
-            size: "68 MB",
-            developer: "99SQUAD STUDIO",
-            price: "Бесплатно",
-            features: &[
-                "Умное позиционирование — автоматическое определение координат",
-                "Гибкие интервалы — от миллисекунд до нескольких часов",
-                "Горячие клавиши — мгновенный запуск/остановка",
-                "Несколько режимов — одиночные, множественные, циклические клики",
-                "Сохранение профилей — быстрая загрузка настроек",
-                "Совместимость — работает с любыми приложениями и играми",
-                "Простой интерфейс — интуитивно понятное управление",
-                "Оптимизация — минимальное потребление ресурсов",
-            ],
-            requirements: &[
-                "Windows 10/11 (x64)",
-                "2GB RAM",
-                "DirectX 11",
-                "50MB свободного места",
-            ],
-            file_name: "auto_clicker.exe",
-            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/auto_clicker.zip",
-            accent: Color32::from_rgb(16, 185, 129),
-            icon: IconKind::Clicker,
-            installed: false,
-        },
-        AppInfo {
-            id: "voice_typing",
-            name: "Голосовой Ввод",
-            tagline: "Нейросетевое преобразование речи в текст с точностью 98.7%, автопунктуацией и шумоподавлением.",
-            version: "2.1.0",
-            description: "Инновационная система голосового ввода с передовыми технологиями. Революционное приложение для преобразования речи в текст с использованием современных нейросетевых технологий. Распознает русскую речь с высокой точностью и автоматически форматирует текст согласно правилам грамматики.\n\nКлючевые преимущества:\n• Точность распознавания 98.7% для русского языка\n• Автоматическая пунктуация и капитализация\n• Поддержка специализированной лексики\n• Работа в режиме реального времени",
-            category: "Голосовой ввод",
-            rating: 4.9,
-            downloads: "45K+",
-            size: "156 MB",
-            developer: "99SQUAD STUDIO",
-            price: "Бесплатно",
-            features: &[
-                "Современная обработка — передовые технологии распознавания",
-                "Высокая точность — 98.7% для русской речи",
-                "Автопунктуация — умная расстановка знаков препинания",
-                "Шумоподавление — четкое распознавание в любых условиях",
-                "Форматирование — автоматическое оформление текста",
-                "Голосовые команды — управление приложением голосом",
-                "Словари — поддержка технических и специализированных терминов",
-                "Мультиязычность — базовое распознавание английской речи",
-                "Быстрый отклик — минимальная задержка при обработке",
-            ],
-            requirements: &[
-                "Windows 10/11 (x64)",
-                "Микрофон",
-                "4GB RAM",
-                "1GB свободного места",
-                "Интернет-соединение",
-            ],
-            file_name: "voice_typing.exe",
-            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/voice_typing.zip",
-            accent: Color32::from_rgb(56, 189, 248),
-            icon: IconKind::Voice,
-            installed: false,
-        },
-        AppInfo {
-            id: "sergey_assistant",
-            name: "Помощник Сергей",
-            tagline: "Голосовой ассистент с интеграцией 150+ игр, управлением медиа, планировщиком и системными командами.",
-            version: "3.5.0",
-            description: "Умный голосовой помощник с расширенными возможностями. Мощный голосовой ассистент, который превратит ваш компьютер в интеллектуальную рабочую станцию. Управляйте играми, приложениями и системными функциями с помощью простых голосовых команд на естественном языке.\n\nОсобенности системы:\n• Интеграция с 150+ популярными играми и приложениями\n• Контекстное понимание команд и запросов\n• Автоматизация рутинных системных задач\n• Расширенная поддержка мультимедиа",
-            category: "Голосовые помощники",
-            rating: 4.9,
-            downloads: "67K+",
-            size: "245 MB",
-            developer: "99SQUAD STUDIO",
-            price: "Бесплатно",
-            features: &[
-                "Игровая интеграция — управление 150+ играми",
-                "Системные команды — полный контроль над ПК",
-                "Умный поиск — быстрый доступ к информации",
-                "Медиауправление — контроль музыки и видео",
-                "Планировщик — автоматизация задач по расписанию",
-                "Веб-навигация — голосовой поиск в интернете",
-                "Уведомления — голосовые оповещения о событиях",
-                "Контекстное понимание — запоминание предыдущих команд",
-                "Кастомизация — настройка под ваши потребности",
-            ],
-            requirements: &[
-                "Windows 10/11 (x64)",
-                "Микрофон",
-                "8GB RAM",
-                "2GB свободного места",
-                "Стабильный интернет",
-            ],
-            file_name: "sergey_assistant.exe",
-            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/sergey_assistant.zip",
-            accent: Color32::from_rgb(245, 158, 11),
-            icon: IconKind::Bolt,
-            installed: false,
-        },
-        AppInfo {
             id: "dexter_assistant",
             name: "Помощник Декстер",
             tagline: "Флагманская система голосового управления: 500+ приложений, умный дом IoT и глубокий контекст.",
@@ -2308,9 +2274,75 @@ fn build_apps_data() -> Vec<AppInfo> {
                 "Высокоскоростной интернет",
             ],
             file_name: "dexter_assistant.exe",
-            download_url: "https://github.com/YOUR_USER/YOUR_REPO/releases/download/v1.0/dexter_assistant.zip",
+            download_url: "", // <--- ВСТАВЬ СЮДА ССЫЛКУ ДЛЯ ДЕКСТЕРА (.exe или .zip)
             accent: Color32::from_rgb(168, 85, 247),
             icon: IconKind::Core,
+            beta_only: false,
+            installed: false,
+        },
+        AppInfo {
+            id: "auto_clicker",
+            name: "Авто Кликер",
+            tagline: "Гибкая автоматизация кликов, сценарии, горячие клавиши и фоновый режим для игр и рабочих задач.",
+            version: "1.2.0",
+            description: "Автоматический кликер для профессионального использования. Мощный инструмент для автоматизации любых задач, требующих повторяющихся кликов. Идеальное решение для геймеров, тестировщиков программного обеспечения и всех, кто хочет оптимизировать свою работу за компьютером.\n\nОсновные возможности:\n• Интеллектуальное распознавание элементов интерфейса\n• Запись и воспроизведение сложных сценариев кликов\n• Работа в фоновом режиме без вмешательства в пользовательский опыт\n• Поддержка всех популярных игр и приложений",
+            category: "Автоматизация",
+            rating: 4.8,
+            downloads: "28K+",
+            size: "68 MB",
+            developer: "99SQUAD STUDIO",
+            price: "Бесплатно",
+            features: &[
+                "Умное позиционирование — автоматическое определение координат",
+                "Гибкие интервалы — от миллисекунд до нескольких часов",
+                "Горячие клавиши — мгновенный запуск/остановка",
+                "Несколько режимов — одиночные, множественные, циклические клики",
+                "Сохранение профилей — быстрая загрузка настроек",
+                "Совместимость — работает с любыми приложениями и играми",
+                "Простой интерфейс — интуитивно понятное управление",
+                "Оптимизация — минимальное потребление ресурсов",
+            ],
+            requirements: &[
+                "Windows 10/11 (x64)",
+                "2GB RAM",
+                "DirectX 11",
+                "50MB свободного места",
+            ],
+            file_name: "auto_clicker.exe",
+            download_url: "", // <--- ВСТАВЬ СЮДА ССЫЛКУ ДЛЯ АВТО КЛИКЕРА (.exe или .zip)
+            accent: Color32::from_rgb(16, 185, 129),
+            icon: IconKind::Clicker,
+            beta_only: false,
+            installed: false,
+        },
+        AppInfo {
+            id: "sound_vault",
+            name: "SoundVault",
+            tagline: "Библиотека звуков, быстрый саундборд и локальное хранилище аудио от 99SQUAD STUDIO.",
+            version: "0.1 BETA",
+            description: "SoundVault — новое аудио-приложение от 99SQUAD STUDIO для удобного хранения, организации и мгновенного воспроизведения звуков, треков и сэмплов прямо на ПК.\n\nСейчас приложение находится на стадии закрытого бета-тестирования. Загрузка откроется сразу после выхода первого публичного билда.",
+            category: "Аудио",
+            rating: 5.0,
+            downloads: "Скоро",
+            size: "—",
+            developer: "99SQUAD STUDIO",
+            price: "Бесплатно",
+            features: &[
+                "Локальное хранилище — быстрый доступ к коллекциям звуков и треков",
+                "Горячие клавиши — мгновенное воспроизведение в играх и звонках",
+                "Умная сортировка — теги, плейлисты и мгновенный поиск",
+                "Минимальная нагрузка — лёгкая работа в фоне без просадок FPS",
+            ],
+            requirements: &[
+                "Windows 10/11 (x64)",
+                "2GB RAM",
+                "Аудиоустройство",
+            ],
+            file_name: "sound_vault.exe",
+            download_url: "",
+            accent: Color32::from_rgb(56, 189, 248),
+            icon: IconKind::Sound,
+            beta_only: true,
             installed: false,
         },
     ]
